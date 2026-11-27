@@ -1,0 +1,106 @@
+# 6. Generate seed data: accounts and transactions
+
+Depends on: 5
+
+## Goal
+
+`make seed` fills a migrated database with a realistic, made-up household: two users, each with their own `seed` connection, checking, savings, credit card and brokerage accounts, and 3+ years of everyday transactions with messy merchant descriptions, temporary categories and merchants, and a small uncategorized share. The generator is deterministic, so every run produces the same data and running the seed a second time changes nothing. The whole test suite passes on a database with or without seed data. Holdings are not part of this task: the brokerage account has a balance only. Task 8's seed provider emits holdings in memory and task 9 creates the `holdings` table.
+
+## Acceptance criteria
+
+### Files and command
+
+- [ ] The seed code lives in `scripts/`:
+  - `scripts/seed.py`: the entry point (run with `python scripts/seed.py`), which builds the engine from `DATABASE_URL` (via `budgeter.core.config`) and calls the writer
+  - `scripts/seed_catalog.py`: the one constants file holding the temporary categories (name and `group_name`), the merchants (normalized name, category, `merchant_raw` variants, amount range) and the account list. Task 13 replaces the category list here, in one place
+  - The generator is a pure function (fixed inputs in, plain Python data out, no database access), kept separate from the writer, which takes a SQLAlchemy `Session` and saves that data. Task 8 reuses the generator for the seed provider
+- [ ] `make seed` runs `docker compose run --rm --build api python scripts/seed.py`, so it always rebuilds the `api` image first and, like `make migrate`, uses the `DATABASE_URL` Compose gives the `api` service and works for any Compose project (`COMPOSE_PROJECT_NAME=budgeterqa make seed`). `seed` is added to `.PHONY`. The `Dockerfile` copies `scripts/` into the `api` image
+- [ ] The seed runs only when someone types `make seed` (or runs the script). Nothing else calls it: not the API on startup, not `make run`, `make migrate` or `make test`, and no test or fixture runs `scripts/seed.py` or commits seed rows to the database. Loading seed data on startup is `DEMO_MODE` (task 53)
+- [ ] On success the script prints, for each table, how many rows it created and how many already existed, and exits 0
+- [ ] The whole seed runs in one database transaction. If any step fails, nothing is saved and the script exits non-zero
+- [ ] On a database that has not been migrated (tables missing), the script exits non-zero with a message that says to run `make migrate`, and writes nothing. On an unreachable database it exits non-zero with a clear message
+
+### Household: users, connections and accounts
+
+- [ ] Two users with made-up names and emails on a domain that tests never use (for example `alex@seed.budgeter.test` and `sam@seed.budgeter.test`, all lower case). Their `password_hash` is a fixed placeholder that is not a real hash and cannot be used to log in. Task 16 decides how seed users get a password
+- [ ] Each user has exactly one connection with `provider` `seed`, `status` `active` and `encrypted_token` `NULL`. The existing `Provider` enum already has `seed`, so no migration is needed
+- [ ] Accounts, all in `USD`, with stable `provider_account_id` values starting with `seed-`:
+
+  | Connection | Account | `type` | `owner_tag` |
+  |---|---|---|---|
+  | first user | Joint Checking | `checking` | `joint` |
+  | first user | Joint Savings | `savings` | `joint` |
+  | first user | first user's credit card | `credit_card` | `mine` |
+  | first user | first user's brokerage | `brokerage` | `mine` |
+  | second user | second user's checking | `checking` | `mine` |
+  | second user | second user's credit card | `credit_card` | `mine` |
+
+  Joint accounts sit under the first user's connection. No account is tagged `partner`, because each user's own accounts are under their own connection
+- [ ] Every account has a fixed, plausible `balance` from the catalog, not computed from its transactions (transfers and card payments that would keep balances realistic arrive in task 7). Credit card balances are negative (money owed), matching the transaction sign convention. The brokerage account has a balance and no transactions and no holdings
+
+### Categories and merchants
+
+- [ ] The catalog has temporary categories, each with a `group_name`, covering at least groceries, dining, gas, shopping, paycheck income and savings interest (for example `Groceries` / `Food & Dining`, `Paycheck` / `Income`). No category name, group name or merchant name starts with `Test` (tests use that prefix, see Tests below)
+- [ ] The catalog has 15–30 merchants with clean normalized names, each mapped to one category. Real store and chain names are fine; people and employers are made up
+- [ ] Every merchant has at least two `merchant_raw` variants that a normalizer would map to it, and together the variants include each of these kinds of noise: a store or terminal number (`#1234`), a card or processor prefix (`SQ *`, `TST*`, `POS `), a trailing city and state, and a change of case or punctuation (for example `SAFEWAY #1234 SEATTLE WA`, `SAFEWAY STORE 0567`, `Safeway`). Tasks 12 and 28 rely on these
+- [ ] The writer creates the catalog's categories and merchants. If a category or merchant with the same name already exists, it is reused and left unchanged
+
+### Transactions
+
+- [ ] Dates fall in a fixed range, 2023-01-01 to 2026-10-31 inclusive (46 months), and do not depend on the day the seed runs
+- [ ] Between 2,000 and 6,000 transactions in total. Every calendar month in the range has at least one transaction in each of groceries, dining, gas and shopping, and at least one paycheck for each user
+- [ ] Paychecks for the first user go to Joint Checking, the second user's to their own checking. Savings gets a small monthly interest deposit. Purchases are spread over both credit cards and both checking accounts
+- [ ] Signs follow plan § 6: purchases are negative, paychecks and interest are positive. No amount is zero. Amounts are `Decimal` with two decimal places, generated from integer cents (never floats), and each merchant's amounts stay inside its catalog range
+- [ ] `merchant_raw` is always one of the merchant's catalog variants, or, for uncategorized transactions, a description from the catalog's short list of unknown merchants. Each merchant appears with at least two distinct `merchant_raw` values in the generated data
+- [ ] Between 3% and 8% of transactions are uncategorized: `category_id` and `merchant_id` are both `NULL`. Some of them use a known merchant's raw variant (so task 29 can find similar categorized ones), and some use an unknown-merchant description. Every other transaction has both `category_id` and `merchant_id` set, and the category is the merchant's category (tasks 13 and 29 rely on this split)
+- [ ] `provider` is `seed`, `is_transfer` is `false` and `notes` is `NULL` on every seed transaction
+- [ ] Every `provider_txn_id` starts with `seed-`, is unique, and is the same on every run for the same transaction
+
+### Determinism and idempotency
+
+- [ ] The generator uses its own `random.Random(<fixed seed>)` instance. It does not call `random.seed()`, the module-level `random` functions, `uuid4`, `date.today()` or `datetime.now()`, and its output does not depend on the environment
+- [ ] Calling the generator twice in one process returns equal output
+- [ ] Running the seed twice in a row against the same database: the second run creates no rows, reports every row as already existing, and leaves every row in `users`, `connections`, `accounts`, `categories`, `merchants` and `transactions` exactly as it was, including ids and `created_at`. Rows are matched by their natural keys: user `email`, the user's `seed` connection, `(connection_id, provider_account_id)`, category `name`, merchant `normalized_name` and `(provider, provider_txn_id)`
+- [ ] The writer only inserts missing rows. It never updates or deletes an existing row, so edits made to seed rows after seeding survive a re-run, and rows the seed did not create are never touched
+- [ ] Nothing is written to `raw_transactions` or `category_rules`
+
+### Tests
+
+- [ ] Unit tests (no database) check the generator against every rule under Household, Categories and merchants, and Transactions above, plus determinism. The tests import the code in `scripts/` (for example by adding `pythonpath` to the pytest config); no new dependency is added
+- [ ] An integration test runs the writer twice inside the existing rolled-back `db_session` fixture and checks that the second run creates nothing and that the seed rows match the generator's output. It must not assume an empty database: it checks that the second run adds zero rows, or compares row counts before and after a run, and never asserts an absolute row count. It passes whether or not the database already holds seed data. No seed rows are left behind: `connections` and `accounts` are added to `CHECKED_TABLES` in `tests/integration/conftest.py`
+- [ ] `tests/integration/test_models_db.py::test_query_by_owner_tag_across_two_users` filters every query to the connections it created, so accounts from seed data (or any other rows) do not change its result
+- [ ] The tests in `tests/integration/test_transactions_db.py` that create named categories, merchants and rules (today `Groceries`, `Coffee`, `Snacks`, the `Food` group and `Blue Bottle`) use names starting with `Test` (for example category `Test Coffee` in group `Test Food`, merchant `Test Blue Bottle` / `test blue bottle`), so they do not collide with seed categories and merchants on the unique `name` / `normalized_name` constraints or on the `group_name == "Food"` query. Each test still checks the same behaviour as before
+- [ ] **The whole test suite passes on a database that already has seed data:** in a Compose project other than the developer's (QA uses `budgeterqa`), `make migrate`, then `make seed` twice, then `make test` with that stack's `DATABASE_URL` exported passes and runs the integration tests. Running `make test` again after that also passes
+- [ ] On a freshly migrated empty database `make test` also passes, and the CI run for the pushed commit is green with the new tests passing, not skipped
+- [ ] `make lint` passes, including on `scripts/`
+
+### Documentation
+
+- [ ] `_docs/plan.md` § 6: the `accounts` note says credit card and loan balances are negative (money owed); the `holdings` row says the table is created in task 9
+- [ ] `_docs/plan.md` § 9: integration tests run against the development database and must pass with or without seed data; tests never load seed data themselves; a separate test database is optional task 59
+- [ ] `README.md` mentions `make seed` (after `make migrate`) and that it is safe to run twice
+
+## Out of scope
+
+- Investment holdings: the seed provider emits a few in memory in task 8, and task 9 creates the `holdings` table with a migration and stores them
+- Special scenarios (subscriptions with a price increase, a semi-annual bill, transfers between accounts, credit card payments, refunds, large one-off purchases, a Costco-style purchase for splitting). Task 7
+- The real starting category list and category rules. Task 13 replaces the temporary list in `scripts/seed_catalog.py`
+- Merchant normalization and linking imported transactions to merchants. Task 12
+- Raw payloads in `raw_transactions` and loading the seed through the ingestion pipeline. Tasks 8 and 9
+- Login passwords for the seed users. Task 16
+- Loading seed data on startup in demo mode. Task 53
+- Removing old seed rows when the catalog changes. For now, reset the database volume and seed again
+- A separate test database, so tests never touch the development database. Optional task 59
+
+## Constraints
+
+- Stay inside `scripts/`, `tests/`, `Makefile`, `Dockerfile`, `pyproject.toml` (pytest config only), `README.md` and `_docs/plan.md` §§ 6 and 9. No change to `src/budgeter/` models and no migration
+- No new dependencies. Use the standard library (`random`, `decimal`, `datetime`) and SQLAlchemy 2.0
+- All data is made up. No real names, emails, account numbers or financial data. No secrets; the database URL comes only from `DATABASE_URL`
+- Seed data runs against the development database only when the human types `make seed`. The engineer and QA never seed the developer's database or volume. To check seeding end to end, use a separate Compose project on other ports (QA uses `budgeterqa`; the engineer may use a throwaway project) and tear it down with `-p <project>` afterwards, following the cleanup rules in `_docs/team/qa-engineer.md`
+- `make seed` must rebuild the `api` image before running (for example with `docker compose run --build`), so a stale image without `scripts/` can never be used (see the stale-image note in task 4)
+- Plan § 2 (household model and ownership tags), § 6 (data model, sign convention, `owner_tag` relative to the connection's user), § 7 (deduplicate on the provider's transaction ID) and § 11 (demo mode uses this seed later)
+
+## QA verdict
+
+(QA adds its PASS or FAIL verdict here.)
