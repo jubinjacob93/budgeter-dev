@@ -7,6 +7,7 @@ survive. The writer only flushes; the caller owns the transaction (commit or rol
 
 from dataclasses import dataclass
 
+from seed_generator import SeedData
 from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 
@@ -20,8 +21,6 @@ from budgeter.core.models import (
     Transaction,
     User,
 )
-from seed_generator import SeedData
-
 
 # The tables the seed writes, in insert order.
 SEED_TABLES = ("users", "connections", "accounts", "categories", "merchants", "transactions")

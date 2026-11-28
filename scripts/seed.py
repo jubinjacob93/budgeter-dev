@@ -7,14 +7,14 @@ again inserts nothing (see `seed_writer`).
 
 import sys
 
+from seed_generator import generate_seed_data
+from seed_writer import SEED_TABLES, write_seed
 from sqlalchemy import Engine, inspect
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from budgeter.core.config import get_settings
 from budgeter.core.database import build_engine
-from seed_generator import generate_seed_data
-from seed_writer import SEED_TABLES, write_seed
 
 
 def run(engine: Engine) -> int:
