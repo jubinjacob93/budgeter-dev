@@ -101,6 +101,33 @@ Depends on: 5
 - `make seed` must rebuild the `api` image before running (for example with `docker compose run --build`), so a stale image without `scripts/` can never be used (see the stale-image note in task 4)
 - Plan § 2 (household model and ownership tags), § 6 (data model, sign convention, `owner_tag` relative to the connection's user), § 7 (deduplicate on the provider's transaction ID) and § 11 (demo mode uses this seed later)
 
+## Implementation notes
+
+**Files**
+- `scripts/seed_catalog.py`: every constant (users, accounts and balances, the 11 temporary categories, 22 merchants with raw variants and signed amount ranges, paycheck/interest schedule, monthly purchase counts, unknown-merchant descriptions, date range).
+- `scripts/seed_generator.py`: `generate_seed_data(random_seed=20230101) -> SeedData`, a pure function returning frozen dataclasses (`SeedUser`, `SeedAccount`, `SeedCategory`, `SeedMerchant`, `SeedTransaction`). It does no DB access; the one `seed` connection per user is implied by `SeedData.users`. Task 8 can reuse it as is.
+- `scripts/seed_writer.py`: `write_seed(session, data) -> {table: TableCount(created, existing)}`. Insert-only, matched on the natural keys in the criteria; flushes only, never commits. Transactions use one bulk `insert()`.
+- `scripts/seed.py`: `run(engine)` checks reachability, then that the six tables exist, then writes everything in one `Session.begin()` block. Exit 1 with a message (the URL is never printed) on unreachable / unmigrated / SQL errors.
+- `Makefile` (`seed` target, `.PHONY`), `Dockerfile` (`COPY scripts ./scripts`), `pyproject.toml` (`pythonpath = ["scripts"]` for pytest only). Removed `scripts/.gitkeep`.
+
+**Output of the current catalog:** 2,417 transactions over 46 months, 4.96% uncategorized (alternating known-merchant variants and unknown descriptions), ids `seed-YYYY-MM-NNNN` (sequence within the month after a stable date sort). If tasks 7 or 13 change the catalog or generator, the ids of later transactions in a month can shift; per Out of scope, reset the volume and reseed.
+
+**Tests**
+- `tests/unit/test_seed_generator.py`: every Household / Categories and merchants / Transactions rule; determinism by equal calls, a subprocess with a different `PYTHONHASHSEED` and `TZ`, and an AST check that only `random.Random` is used (no module-level `random`, `uuid`, `today`, `now`, `os`).
+- `tests/unit/test_seed_script.py`: unmigrated DB (empty in-memory SQLite, built into SQLAlchemy) and unreachable DB (port 1) exit non-zero; the Makefile/Dockerfile lines; no other Make target, `src/` or test module imports or runs the seed.
+- `tests/integration/test_seed_db.py`: writer twice in `db_session` (second run creates 0; stored rows equal the generator's output; counts compared as deltas only), rerun keeps every column and user edits, existing same-name category/merchant reused untouched, non-seed rows untouched, `raw_transactions`/`category_rules` unchanged, and a failing last step inside a savepoint leaves nothing from earlier steps.
+- `CHECKED_TABLES` now includes `connections` and `accounts`; the owner-tag test filters to its own connections; `test_transactions_db.py` names now start with `Test`.
+- I deliberately did **not** add an integration test that calls `seed.run()` on the real DB (even with failing data), because the criteria say no test runs `scripts/seed.py` against the database. The script's single transaction is the `Session.begin()` block in `run()`; the writer never commits.
+
+**Verified** in a throwaway Compose project `budgetereng` (ports 55432/58000, torn down with `docker compose -p budgetereng down -v --rmi local` afterwards):
+- `make seed` on an unmigrated DB: "Run `make migrate` first", exit non-zero.
+- `make migrate`, `make seed` twice: run 1 created 2/2/6/11/22/2417, run 2 created 0 and reported all as existing; exit 0 both times. An md5 over every row of the six tables was identical before and after a further run.
+- `make test` twice against the seeded DB: 190 passed, 0 skipped, rows still identical afterwards. Also 190 passed on a freshly migrated empty DB.
+- Unreachable host from inside the image: "Cannot reach the database (OperationalError)", exit 1.
+- `make lint` passes. CI on the pushed commit not checked (I don't push).
+
+**For the reviewer:** Ruff sorts `seed_*` imports as third-party (they are not under `src/`); changing that would need `[tool.ruff]` config, outside this task's allowed `pyproject.toml` scope.
+
 ## QA verdict
 
 (QA adds its PASS or FAIL verdict here.)
