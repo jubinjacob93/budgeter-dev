@@ -20,6 +20,9 @@ RUN uv sync --locked --no-dev --no-editable
 COPY alembic.ini ./
 COPY migrations ./migrations
 
+# For `make seed` (docker compose run --rm --build api python scripts/seed.py).
+COPY scripts ./scripts
+
 RUN useradd --system --no-create-home --uid 10001 app
 USER app
 
