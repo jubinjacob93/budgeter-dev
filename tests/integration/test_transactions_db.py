@@ -50,7 +50,7 @@ def make_account(session, provider=Provider.PLAID, provider_account_id="acc-1"):
     return account
 
 
-def make_category(session, name="Coffee", group_name="Food"):
+def make_category(session, name="Test Coffee", group_name="Test Food"):
     category = Category(name=name, group_name=group_name)
     session.add(category)
     session.flush()
@@ -113,8 +113,8 @@ def insert_transaction_sql(**overrides):
 
 def test_insert_and_read_back_through_relationships(db_session):
     account = make_account(db_session)
-    coffee = make_category(db_session, "Coffee", "Food")
-    snacks = make_category(db_session, "Snacks", "Food")
+    coffee = make_category(db_session, "Test Coffee", "Test Food")
+    snacks = make_category(db_session, "Test Snacks", "Test Food")
     merchant = make_merchant(db_session, "Test Cafe")
     db_session.add(CategoryRule(pattern="TEST CAFE", category=coffee))
     txn = make_transaction(
@@ -156,7 +156,7 @@ def test_insert_and_read_back_through_relationships(db_session):
     assert loaded.merchant.created_at is not None
     assert loaded.merchant.transactions == [loaded]
     # Category.transactions <-> Transaction.category, Category.rules <-> CategoryRule.category
-    assert (loaded.category.name, loaded.category.group_name) == ("Coffee", "Food")
+    assert (loaded.category.name, loaded.category.group_name) == ("Test Coffee", "Test Food")
     assert loaded.category.transactions == [loaded]
     (loaded_rule,) = loaded.category.rules
     assert loaded_rule.pattern == "TEST CAFE"
@@ -165,8 +165,8 @@ def test_insert_and_read_back_through_relationships(db_session):
     # Transaction.splits <-> TransactionSplit.transaction, TransactionSplit.category
     splits = sorted(loaded.splits, key=lambda s: s.amount)
     assert [(s.category.name, s.amount) for s in splits] == [
-        ("Coffee", Decimal("-10.00")),
-        ("Snacks", Decimal("-2.30")),
+        ("Test Coffee", Decimal("-10.00")),
+        ("Test Snacks", Decimal("-2.30")),
     ]
     assert all(s.transaction is loaded for s in splits)
 
@@ -433,36 +433,36 @@ def test_deleting_connection_with_raw_transactions_is_restricted(db_session):
 
 
 def test_duplicate_merchant_name_is_rejected_but_case_variants_are_allowed(db_session):
-    make_merchant(db_session, "Blue Bottle")
+    make_merchant(db_session, "Test Blue Bottle")
 
     expect_integrity_error(
-        db_session, "insert into merchants (normalized_name) values ('Blue Bottle')"
+        db_session, "insert into merchants (normalized_name) values ('Test Blue Bottle')"
     )
-    make_merchant(db_session, "blue bottle")
+    make_merchant(db_session, "test blue bottle")
     db_session.commit()
 
     names = db_session.scalars(
-        select(Merchant.normalized_name).where(Merchant.normalized_name.ilike("blue bottle"))
+        select(Merchant.normalized_name).where(Merchant.normalized_name.ilike("test blue bottle"))
     )
-    assert sorted(names) == ["Blue Bottle", "blue bottle"]
+    assert sorted(names) == ["Test Blue Bottle", "test blue bottle"]
 
 
 def test_duplicate_category_name_is_rejected_but_groups_are_shared(db_session):
-    make_category(db_session, "Coffee", "Food")
+    make_category(db_session, "Test Coffee", "Test Food")
 
     expect_integrity_error(
-        db_session, "insert into categories (name, group_name) values ('Coffee', 'Other')"
+        db_session, "insert into categories (name, group_name) values ('Test Coffee', 'Other')"
     )
-    make_category(db_session, "Groceries", "Food")
+    make_category(db_session, "Test Groceries", "Test Food")
     db_session.commit()
 
-    names = db_session.scalars(select(Category.name).where(Category.group_name == "Food"))
-    assert sorted(names) == ["Coffee", "Groceries"]
+    names = db_session.scalars(select(Category.name).where(Category.group_name == "Test Food"))
+    assert sorted(names) == ["Test Coffee", "Test Groceries"]
 
 
 def test_duplicate_rule_pattern_is_rejected_but_patterns_may_share_a_category(db_session):
-    coffee = make_category(db_session, "Coffee", "Food")
-    other = make_category(db_session, "Snacks", "Food")
+    coffee = make_category(db_session, "Test Coffee", "Test Food")
+    other = make_category(db_session, "Test Snacks", "Test Food")
     db_session.add(CategoryRule(pattern="TEST CAFE", category=coffee))
     db_session.flush()
 
