@@ -77,7 +77,7 @@ Depends on: 5
 ### Documentation
 
 - [ ] `_docs/plan.md` § 6: the `accounts` note says credit card and loan balances are negative (money owed); the `holdings` row says the table is created in task 9
-- [ ] `_docs/plan.md` § 9: integration tests run against the development database and must pass with or without seed data; tests never load seed data themselves; a separate test database is optional task 59
+- [ ] `_docs/plan.md` § 9: integration tests run against the development database and must pass with or without seed data; integration tests must pass with or without seed data in the database; a test that needs seed data loads it itself through the writer inside a rolled-back session and never depends on make seed having been run; a separate test database is optional task 59
 - [ ] `README.md` mentions `make seed` (after `make migrate`) and that it is safe to run twice
 
 ## Out of scope
