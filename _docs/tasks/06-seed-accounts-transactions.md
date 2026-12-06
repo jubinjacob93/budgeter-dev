@@ -128,6 +128,64 @@ Depends on: 5
 
 **For the reviewer:** Ruff sorts `seed_*` imports as third-party (they are not under `src/`); changing that would need `[tool.ruff]` config, outside this task's allowed `pyproject.toml` scope.
 
-## QA verdict
+## QA verdict: PASS
 
-(QA adds its PASS or FAIL verdict here.)
+Tested `06b186c` in a fresh clone of `origin/task-06` (scratchpad), in Compose project `budgeterqa` on ports 55433/58001, with a QA-only `.env`. The developer's stack (`budgeter-dev`) stayed stopped throughout and was never seeded.
+
+### Files and command
+- [x] Seed code in `scripts/` (`seed.py`, `seed_catalog.py`, pure `seed_generator.py`, `seed_writer.py` taking a `Session`) - PASS
+- [x] `make seed` = `docker compose run --rm --build api python scripts/seed.py`, `seed` in `.PHONY`, Dockerfile copies `scripts/`; worked with `COMPOSE_PROJECT_NAME=budgeterqa` - PASS
+- [x] Seed runs only by hand: grep shows no caller in `src/`, Make targets or fixtures; integration tests call only the writer inside the rolled-back `db_session` - PASS
+- [x] On success prints created / already existed per table, exit 0 - PASS
+- [x] One transaction (`Session.begin()` in `run()`, writer only flushes; savepoint failure test passes) - PASS
+- [x] Unmigrated DB: `make seed` printed "The database is not migrated (missing tables: users, connections, accounts, categories, merchants, transactions). Run `make migrate` first.", exit 1 (make exit 2); the DB still had 0 tables. Unreachable DB (port 1): "Cannot reach the database (OperationalError). Is it running?", exit 1 - PASS
+
+### Household
+- [x] Users `alex@seed.budgeter.test`, `sam@seed.budgeter.test`, `password_hash` `!seed-user-no-login` - PASS
+- [x] One `seed` / `active` connection per user, `encrypted_token` NULL - PASS
+- [x] 6 accounts as in the table, all USD, `seed-` ids, owner tags joint/joint/mine/mine/mine/mine, joint accounts under Alex - PASS
+- [x] Fixed balances; both cards negative (-1236.48, -642.19); brokerage 48920.15 with 0 transactions - PASS
+
+### Categories and merchants
+- [x] 11 categories with groups incl. Groceries, Restaurants, Gas, Shopping, Paycheck, Savings Interest; no `Test` prefix (unit tested) - PASS
+- [x] 22 merchants; each merchant's transactions use exactly one category (SQL check: 0 violations) - PASS
+- [x] Raw variants with all four noise kinds; every merchant has >= 2 distinct `merchant_raw` in the data (SQL: 0 violations) - PASS
+- [x] Existing categories/merchants reused untouched (integration test) - PASS
+
+### Transactions
+- [x] Dates 2023-01-01 to 2026-10-31 - PASS
+- [x] 2,417 transactions; Groceries, Restaurants, Gas, Shopping and Paycheck present in all 46 months for both users - PASS
+- [x] Paychecks to Joint Checking and Sam's Checking, interest to Joint Savings every month; purchases on all 4 card/checking accounts - PASS
+- [x] Purchases negative, income positive, no zero amounts, two-decimal values - PASS
+- [x] `merchant_raw` from catalog (unit tested) - PASS
+- [x] 4.96% uncategorized; `category_id`/`merchant_id` NULL together in every row - PASS
+- [x] `provider` seed, `is_transfer` false, `notes` NULL on all rows - PASS
+- [x] 2,417 distinct `seed-` `provider_txn_id`s; identical across runs (checksums) - PASS
+
+### Determinism and idempotency
+- [x] Own `random.Random`, no clock/uuid/env (unit + AST test) - PASS
+- [x] Generator returns equal output twice - PASS
+- [x] `make migrate`, `make seed` twice: run 1 created 2/2/6/11/22/2417; run 2 created 0 and reported all as existing. md5 over every row (`row::text`) of users, connections, accounts, categories, merchants and transactions was identical after run 1, after run 2 and after two `make test` runs - PASS
+- [x] Insert-only; edits and non-seed rows survive (integration tests) - PASS
+- [x] `raw_transactions` and `category_rules` hold 0 rows after seeding - PASS
+
+### Tests
+- [x] Generator unit tests, `pythonpath = ["scripts"]`, no new dependency - PASS
+- [x] Writer-twice integration test with delta counts; `connections`/`accounts` in `CHECKED_TABLES` - PASS
+- [x] Owner-tag test filters to its own connections - PASS
+- [x] `test_transactions_db.py` names use the `Test` prefix - PASS
+- [x] Seeded stack: `make test` with `DATABASE_URL` set to the QA DB passed twice, 190 passed each time, 0 skipped, 62 integration tests - PASS
+- [x] Empty migrated DB (after `docker compose -p budgeterqa down -v`, `make migrate`): `make test` 190 passed. CI on `06b186c`: success, 190 passed, nothing skipped - PASS
+- [x] `make lint`: all checks passed, 65 files formatted - PASS
+
+### Documentation
+- [x] plan § 6 (negative card/loan balances; holdings created in task 9), § 9 (integration tests with or without seed data; tests load seed data themselves; task 59 optional), README `make seed` after `make migrate`, safe twice - PASS
+
+### Other checks
+- No secrets, `.env`, keys or real financial data committed; all seed data is made up. No changes under `src/` and no migration.
+- The one pytest warning is a Starlette `httpx` deprecation from FastAPI's test client, not from this task.
+- Gap, not a failure: no test runs `seed.run()` against Postgres with a failure partway through (the criteria forbid running the script against the DB from tests). Rollback is covered only by the writer savepoint test and by reading `run()`.
+
+Tests: `make test` (with `DATABASE_URL=postgresql://…@localhost:55433/budgeter`), 190 passed, 0 failed, 0 skipped. Run twice on the seeded DB and once on the empty migrated DB. `make lint` passed.
+
+Cleanup (after writing this verdict): `docker compose -p budgeterqa down -v --rmi local` removed container `budgeterqa-db-1`, volume `budgeterqa_db-data` and network `budgeterqa_default`. It left the image, so `budgeterqa-api:latest` was removed by its exact name. The scratch clone `/tmp/claude-1000/s/414115253859/scratchpad/qa-task06` was deleted. Not touched: `budgeter-dev` containers (still stopped), volume `budgeter-dev_db-data`, images `budgeter-dev-api` and `budgeter-api-test`.

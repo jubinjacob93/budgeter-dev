@@ -36,7 +36,7 @@ Goal: Tables for raw data, transactions, splits, merchants and categories exist 
 Depends on: 4
 Description: Model `raw_transactions`, `transactions`, `transaction_splits`, `merchants`, `categories` and `category_rules` per the plan's data model. Include a unique constraint on (provider, provider_txn_id) and test it. The pgvector `embedding` column on `merchants` is added in task 28, once the embedding model and its vector size are chosen.
 
-## 6. Generate seed data: accounts and transactions (M1)
+## 6. Generate seed data: accounts and transactions (M1) ✅
 Goal: One command fills the database with a realistic fake household.
 Depends on: 5
 Description: Write a script in `scripts/`, run with `make seed`, that creates two users, each with their own `seed` connection, and checking, savings, credit card and brokerage accounts. Joint accounts sit under the first user's connection, tagged `joint`; the brokerage account has a balance only. Add 3+ years of everyday transactions (groceries, dining, gas, shopping, plus paychecks), with messy `merchant_raw` variants of each merchant, linked to temporary categories and merchants kept in one constants file, and a small share left uncategorized. Use a fixed random seed and stable `provider_txn_id` values so every run produces identical data and running it twice changes nothing. Holdings move to tasks 8 and 9.
