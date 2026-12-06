@@ -233,7 +233,7 @@ Provider data is stored raw, then normalized into application tables. Raw payloa
 |---|---|---|
 | `users` | id, email, password_hash, created_at | 1–2 per household. `email` is unique and stored lower-case (checked by the database) |
 | `connections` | id, user_id, provider, encrypted_token, status, created_at | One per institution login, or one per seed / CSV / Monarch import (`provider` `seed` / `csv` / `monarch`, no token). `provider`: seed / csv / monarch / plaid / simplefin; `status`: active / login_required / error / disconnected |
-| `accounts` | id, connection_id, provider_account_id, name, type, owner_tag, balance, currency, created_at | Every account has a connection. Unique on (connection_id, provider_account_id). `owner_tag` (mine / partner / joint, default mine) is relative to the connection's user (`connections.user_id`): `partner` is the other household member's account, so in a household-wide import under one user's connection the other member's accounts are tagged `partner`. Showing "Mine / Partner" for whoever is viewing is done in queries. `balance` is NULL until the first sync |
+| `accounts` | id, connection_id, provider_account_id, name, type, owner_tag, balance, currency, created_at | Every account has a connection. Unique on (connection_id, provider_account_id). `owner_tag` (mine / partner / joint, default mine) is relative to the connection's user (`connections.user_id`): `partner` is the other household member's account, so in a household-wide import under one user's connection the other member's accounts are tagged `partner`. Showing "Mine / Partner" for whoever is viewing is done in queries. `balance` is NULL until the first sync, and follows the transaction sign convention: credit card and loan balances are negative (money owed) |
 | `raw_transactions` | id, connection_id, provider, provider_txn_id, payload (JSONB), fetched_at | Unmodified provider data. `connection_id` records which login it came from, so a sync can be replayed. Unique on (provider, provider_txn_id), so re-importing the same payload updates it |
 | `transactions` | id, account_id, provider, provider_txn_id, date, amount, merchant_raw, merchant_id, category_id, is_transfer, notes, created_at | Unique on (provider, provider_txn_id); `provider` is copied from the account's connection. `amount` is signed `NUMERIC(14, 2)`: negative means money leaves the account (purchases, fees, payments out), positive means money comes in (income, refunds, transfers in); every provider converts to this. `merchant_raw` is the provider's description as received. `merchant_id` and `category_id` are nullable; no category means uncategorized. `is_transfer` defaults to false |
 | `transaction_splits` | id, transaction_id, category_id, amount | Same sign as the parent transaction. Splits sum to the parent amount (checked from task 49, not by the database) |
@@ -242,7 +242,7 @@ Provider data is stored raw, then normalized into application tables. Raw payloa
 | `category_rules` | id, pattern, category_id, created_at | Pattern → category, evaluated before the LLM. `pattern` is unique |
 | `review_queue` | transaction_id, suggested_category, confidence, status | LLM suggestions awaiting approval |
 | `budgets` | category_id, month, type, planned_amount | Type: fixed / flexible / non-monthly |
-| `holdings` | account_id, ticker, shares, as_of | From the provider or entered manually |
+| `holdings` | account_id, ticker, shares, as_of | From the provider or entered manually. The table is created in task 9 |
 | `prices` | ticker, price, as_of | From yfinance |
 | `manual_assets` | name, type, value, as_of | Home, vehicle, loans |
 | `net_worth_snapshots` | date, total, breakdown | For history charts |
@@ -322,7 +322,7 @@ The live bank provider is still open between **Plaid** (free Trial plan) and **S
 ## 9. Testing and CI
 
 - **Unit tests (pytest)** for categorization rules, transfer detection, splits, budget math, recurring detection and the projection tool.
-- **Integration tests** against a Postgres container loaded with seed data.
+- **Integration tests** run against the development database (the Compose Postgres, or the CI service container) and must pass with or without seed data in it. A test that needs seed data loads it itself through the seed writer inside a rolled-back session, and never depends on `make seed` having been run. A separate test database is optional task 59.
 - **GitHub Actions** runs linting, tests, Alembic migrations on a fresh database, and the eval suite on every push.
 
 ---

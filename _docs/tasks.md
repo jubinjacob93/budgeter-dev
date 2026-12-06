@@ -36,10 +36,10 @@ Goal: Tables for raw data, transactions, splits, merchants and categories exist 
 Depends on: 4
 Description: Model `raw_transactions`, `transactions`, `transaction_splits`, `merchants`, `categories` and `category_rules` per the plan's data model. Include a unique constraint on (provider, provider_txn_id) and test it. The pgvector `embedding` column on `merchants` is added in task 28, once the embedding model and its vector size are chosen.
 
-## 6. Generate seed data: accounts, transactions and holdings (M1)
+## 6. Generate seed data: accounts and transactions (M1) ✅
 Goal: One command fills the database with a realistic fake household.
 Depends on: 5
-Description: Write a script that creates two users, checking, savings, credit card and brokerage accounts, 3+ years of everyday transactions (groceries, dining, gas, shopping) and a few investment holdings. Use a fixed random seed so every run produces identical data.
+Description: Write a script in `scripts/`, run with `make seed`, that creates two users, each with their own `seed` connection, and checking, savings, credit card and brokerage accounts. Joint accounts sit under the first user's connection, tagged `joint`; the brokerage account has a balance only. Add 3+ years of everyday transactions (groceries, dining, gas, shopping, plus paychecks), with messy `merchant_raw` variants of each merchant, linked to temporary categories and merchants kept in one constants file, and a small share left uncategorized. Use a fixed random seed and stable `provider_txn_id` values so every run produces identical data and running it twice changes nothing. Holdings move to tasks 8 and 9.
 
 ## 7. Generate seed data: special scenarios (M1)
 Goal: Seed data contains every case later features must detect.
@@ -49,12 +49,12 @@ Description: Extend the seed script with monthly subscriptions (one with a price
 ## 8. Define the provider interface and normalized models (M2)
 Goal: One contract that every data source implements.
 Depends on: 7
-Description: Define an abstract provider interface plus normalized account, transaction and holding models (see the plan's Ingestion section). Implement the interface for the seed data and test that its output matches the normalized models.
+Description: Define an abstract provider interface plus normalized account, transaction and holding models (see the plan's Ingestion section). Implement the interface for the seed data, reusing the task 6 generator, and test that its output matches the normalized models. The seed provider also emits a few investment holdings for the seed brokerage account, in memory only; task 9 stores them.
 
 ## 9. Build the idempotent ingestion pipeline (M2)
 Goal: Provider data is stored raw, normalized and upserted without duplicates.
 Depends on: 8
-Description: Save raw payloads to `raw_transactions`, normalize them, and upsert into `accounts`, `transactions` and holdings. Test that running the same import twice leaves the database unchanged.
+Description: Create the `holdings` table (see the plan's data model) with an Alembic migration. Save raw payloads to `raw_transactions`, normalize them, and upsert into `accounts`, `transactions` and `holdings`, including the seed provider's holdings from task 8. Test that running the same import twice leaves the database unchanged.
 
 ## 10. Add a CSV import provider (M2)
 Goal: Transactions can be imported from a bank CSV file.
@@ -274,7 +274,7 @@ Description: Compare 2–3 email services and record the choice in the plan. Add
 ## 53. Add demo mode (M7)
 Goal: Anyone can run the app on synthetic data with one command.
 Depends on: 7, 43
-Description: Implement `DEMO_MODE`, which loads seed data on startup and disables bank sync, notifications and email; chat works only if the user supplies an API key. Document the quickstart in the README.
+Description: Implement `DEMO_MODE`, which loads seed data on startup and disables bank sync, notifications and email; chat works only if the user supplies an API key. The seed's fixed dates end on 2026-10-31, so demo mode must shift them forward or generate them relative to today, otherwise the current month is empty. Document the quickstart in the README.
 
 ## 54. Write the README with screenshots (M7)
 Goal: The repository explains the project clearly to visitors.
@@ -290,6 +290,11 @@ Description: Provision a small VPS with SSH keys, a firewall, Docker and Tailsca
 Goal: Data can be recovered if the server fails.
 Depends on: 55
 Description: Schedule nightly Postgres backups to off-server storage with retention, then restore a backup into a fresh database and confirm the app runs against it. Document the restore steps.
+
+## 59. Run integration tests against a separate test database (M1, optional)
+Goal: Tests never touch the development database.
+Depends on: 6
+Description: Give the test suite its own database (for example a second database in the same Postgres container, or a separate Compose service), created and migrated by the test setup, so integration tests no longer run against the development database and its seed data. Update `make test`, CI and plan § 9.
 
 ---
 

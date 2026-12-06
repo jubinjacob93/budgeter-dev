@@ -28,6 +28,8 @@ def reset_settings_and_engine():
 # Tables whose row counts must be the same before and after the test run.
 CHECKED_TABLES = (
     "users",
+    "connections",
+    "accounts",
     "transactions",
     "raw_transactions",
     "merchants",

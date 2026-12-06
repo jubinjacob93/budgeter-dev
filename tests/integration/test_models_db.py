@@ -116,16 +116,20 @@ def test_query_by_owner_tag_across_two_users(db_session):
     make_account(db_session, bob_bank, "b-joint", owner_tag=OwnerTag.JOINT)
     make_account(db_session, bob_bank, "b-mine", owner_tag=OwnerTag.MINE)
     db_session.commit()
+    # Only this test's connections, so seed data or other rows cannot change the result.
+    own_connections = Account.connection_id.in_([alice_import.id, bob_bank.id])
 
     def ids_with(tag):
-        query = select(Account.provider_account_id).where(Account.owner_tag == tag)
+        query = select(Account.provider_account_id).where(own_connections, Account.owner_tag == tag)
         return sorted(db_session.scalars(query))
 
     assert ids_with(OwnerTag.MINE) == ["a-mine", "b-mine"]
     assert ids_with(OwnerTag.PARTNER) == ["a-partner"]
     assert ids_with(OwnerTag.JOINT) == ["b-joint"]
     alice_tags = db_session.scalars(
-        select(Account.owner_tag).join(Connection).where(Connection.user_id == alice.id)
+        select(Account.owner_tag)
+        .join(Connection)
+        .where(own_connections, Connection.user_id == alice.id)
     )
     assert sorted(alice_tags) == [OwnerTag.MINE, OwnerTag.PARTNER]
 
