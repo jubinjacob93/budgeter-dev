@@ -1,8 +1,9 @@
-"""Saves `SeedData` through a SQLAlchemy session (task 6).
+"""Saves `SeedData` through a SQLAlchemy session (tasks 6 and 7).
 
 Insert-only: rows are matched on their natural keys, missing ones are inserted and
 existing ones are reused untouched, so a re-run changes nothing and edits to seed rows
 survive. The writer only flushes; the caller owns the transaction (commit or rollback).
+Scenario transactions are written like any others; the scenario manifest is not written.
 """
 
 from dataclasses import dataclass
@@ -32,6 +33,39 @@ class TableCount:
     existing: int = 0
 
 
+def _seed_connection(session: Session, user_id: int) -> Connection | None:
+    """The user's oldest `seed` connection: the one the writer uses."""
+    return session.scalars(
+        select(Connection)
+        .where(Connection.user_id == user_id, Connection.provider == Provider.SEED)
+        .order_by(Connection.id)
+        .limit(1)
+    ).one_or_none()
+
+
+def stale_balances(session: Session, data: SeedData) -> list[str]:
+    """Names of seed accounts whose stored balance differs from the generated one.
+
+    Read-only: the writer never updates a balance. A database seeded before task 7 (fixed
+    balances, no transfers) shows up here until its volume is reset and seeded again.
+    """
+    stale = []
+    for seed_account in data.accounts:
+        user_id = session.scalar(select(User.id).where(User.email == seed_account.user_email))
+        connection = _seed_connection(session, user_id) if user_id is not None else None
+        if connection is None:
+            continue
+        account = session.scalars(
+            select(Account).where(
+                Account.connection_id == connection.id,
+                Account.provider_account_id == seed_account.provider_account_id,
+            )
+        ).one_or_none()
+        if account is not None and account.balance != seed_account.balance:
+            stale.append(seed_account.name)
+    return stale
+
+
 def write_seed(session: Session, data: SeedData) -> dict[str, TableCount]:
     """Insert whatever part of `data` is missing. Returns per-table created/existing counts."""
     counts = {table: TableCount() for table in SEED_TABLES}
@@ -53,12 +87,7 @@ def write_seed(session: Session, data: SeedData) -> dict[str, TableCount]:
     connections: dict[str, Connection] = {}
     for seed_user in data.users:
         user = users[seed_user.email]
-        connection = session.scalars(
-            select(Connection)
-            .where(Connection.user_id == user.id, Connection.provider == Provider.SEED)
-            .order_by(Connection.id)
-            .limit(1)
-        ).one_or_none()
+        connection = _seed_connection(session, user.id)
         if connection is None:
             connection = Connection(
                 user_id=user.id,

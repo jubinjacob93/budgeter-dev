@@ -5,7 +5,8 @@ names; people, employers and the bank are invented. Task 13 replaces `CATEGORIES
 merchants' categories) with the real starting list, here in one place.
 
 Sign convention (plan § 6): negative means money leaves the account, positive means it
-comes in. Amount ranges and balances below follow it.
+comes in. Amount ranges and balances below follow it. Transfers, card payments and the
+other named scenarios (task 7) are defined in `seed_scenarios`.
 """
 
 import datetime as dt
@@ -33,14 +34,20 @@ class SeedUser:
 
 @dataclass(frozen=True)
 class SeedAccount:
-    """An account under `user_email`'s one `seed` connection."""
+    """An account under `user_email`'s one `seed` connection.
+
+    `opening_balance` is the balance on 2022-12-31, before the first seed transaction.
+    `balance` is None in the catalog; the generator sets it to the opening balance plus
+    every seed transaction on the account.
+    """
 
     user_email: str
     provider_account_id: str
     name: str
     type: AccountType
     owner_tag: OwnerTag
-    balance: Decimal
+    opening_balance: Decimal
+    balance: Decimal | None = None
     currency: str = CURRENCY
 
 
@@ -65,6 +72,19 @@ class SeedMerchant:
     amount_max: Decimal
 
 
+@dataclass(frozen=True)
+class SeedTransaction:
+    """One transaction. `merchant` and `category` are both None when uncategorized."""
+
+    provider_txn_id: str
+    account: str  # the account's provider_account_id
+    date: dt.date
+    amount: Decimal
+    merchant_raw: str
+    merchant: str | None  # normalized_name
+    category: str | None  # category name
+
+
 ALEX = "alex@seed.budgeter.test"
 SAM = "sam@seed.budgeter.test"
 
@@ -80,8 +100,11 @@ ALEX_BROKERAGE = "seed-alex-brokerage"
 SAM_CHECKING = "seed-sam-checking"
 SAM_CARD = "seed-sam-credit-card"
 
-# Joint accounts sit under the first user's connection. Balances are fixed, not derived
-# from transactions; credit cards are negative (money owed).
+# Joint accounts sit under the first user's connection. The amounts are opening balances
+# as of 2022-12-31 (credit cards negative: money owed); the generated `balance` adds every
+# seed transaction. They are tuned with the transfer amounts in `seed_scenarios` so that
+# checking and savings never end a month below zero, checking never ends one above
+# $25,000, and cards never end one above zero.
 ACCOUNTS = (
     SeedAccount(
         ALEX,
