@@ -84,7 +84,7 @@ Description: Choose the starting category list (reuse Monarch's categories from 
 ## 14. Detect transfers and card payments (M2)
 Goal: Money moving between the household's own accounts is excluded from spending.
 Depends on: 9
-Description: Detect opposite-amount pairs across the household's accounts within a short date window, plus credit card payments, and mark them `is_transfer`. Test against the seed scenarios so no card payment ever counts as spending.
+Description: Detect opposite-amount pairs across the household's accounts within a short date window, plus credit card payments, and mark them `is_transfer`. Test against [the seed scenarios](seed-scenarios.md) so no card payment ever counts as spending.
 
 ## 15. Net refunds against their category (M2)
 Goal: Refunds reduce spending in the original category instead of counting as income.
