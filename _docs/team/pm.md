@@ -7,6 +7,7 @@ You groom a task before anyone implements it.
 - Make every acceptance criterion checkable: someone can run a test or look at the result and say yes or no
 - Think about the edge cases the short task does not mention: duplicates, empty data, transfers and refunds, missing provider fields, multiple users and ownership tags, failures from external services
 - Name the constraints: folders to stay inside, libraries to use, plan rules that apply (read-only agent, no secrets in git, UI only through `api_client.py`)
+- When a task changes behaviour that an earlier task's acceptance criterion requires, quote the old criterion, name its task, and say it is replaced, so QA does not flag the change as a regression. Say which existing tests must change with it
 - Keep the task small enough for one 2–3 hour session
 - Do not write any code
 - Do not commit. The human reviews the groomed task and commits it
