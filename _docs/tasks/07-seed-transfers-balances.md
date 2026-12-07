@@ -93,6 +93,31 @@ Task 6's criteria still hold for everyday rows. These ones are now explicitly li
 - **Development database:** the engineer and QA never seed or reset the developer's database or volume. Check seeding end to end in a separate Compose project (QA uses `budgeterqa`) and tear it down afterwards, following `_docs/team/qa-engineer.md`. The developer's database, seeded by task 6, will show the balance warning until the human resets it. The human resets it once, after task 60 merges, because task 60 changes card payments and balances again
 - Plan § 2 (household and ownership tags), § 6 (sign convention, negative card balances), § 7 (deduplicate on the provider's transaction ID), § 9 (tests load seed data through the writer in a rolled-back session) and § 11 (demo mode uses this seed)
 
+## Implementation notes
+
+**Hash constant, recorded first.** Before changing any generator code, I exported commit `3a08f43` with `git archive` into the scratchpad and ran its `generate_seed_data()`. The SHA-256 is over every transaction in output order. Each transaction contributes one line: `str()` of every `SeedTransaction` field in declaration order, joined by `\x1f` and ended with `\n`. The result is 2,417 transactions, `454ac045929ec5af8861dba93dde48f29f3c47e234a7e4f92c5c4a463947a02f`. `tests/unit/test_seed_scenarios.py` (`EVERYDAY_SHA256`) recomputes the hash the same way over the non-`seed-scn-` rows.
+
+**What changed**
+- `scripts/seed_scenarios.py` (new): the six scenarios, `SeedScenario`, `ScenarioPair` and `build_scenarios(everyday, months)`. It uses no randomness at all: the amounts and dates are fixed constants, and card payments are computed from the card's other rows. Delayed legs are listed in `DELAYED_LEGS`. There are four delayed pairs: Alex card 2023-09 (+2 days), joint→savings 2024-06-30 → 2024-07-01 (crosses the month), Sam→joint 2025-03 (+3 days) and Sam card 2026-02 (+1 day).
+- `scripts/seed_catalog.py`: `SeedTransaction` moved here unchanged, beside the other seed dataclasses, so `seed_scenarios` can build rows without a circular import. `seed_generator` re-exports it, so existing imports still work. `SeedAccount.balance` became `opening_balance`, plus a `balance` that is `None` in the catalog and set by the generator.
+- `scripts/seed_generator.py`: task 6's loop is now `_everyday_transactions()`, otherwise untouched. `generate_seed_data()` appends the scenario rows (sorted by date, then id) after the everyday rows, computes each balance as opening + sum, and returns the manifest in `SeedData.scenarios`. The manifest is a read-only `MappingProxyType`, and the field defaults to empty, so existing `SeedData(...)` calls still work.
+- `scripts/seed_writer.py`: new read-only `stale_balances(session, data)`, which returns the names of seed accounts whose stored balance differs from the generated one. `write_seed` is unchanged apart from a shared `_seed_connection` helper. `scripts/seed.py` prints the warning to stderr after the counts and still exits 0.
+- **Tuning.** Transfers are $7,800/month Joint Checking → Savings and $3,500/month Sam → Joint, plus the one-off $3,000 savings withdrawal. Task 6's fixed balances work unchanged as opening balances, so no opening balance needed tuning. Month-end ranges over the 46 months: Joint Checking $7,904–$12,683, Sam's Checking $1,032–$5,035, Joint Savings $32,691–$381,842 (rising, since surplus goes there), Alex's card −$2,004 to −$409, Sam's card −$1,624 to −$183.
+
+**For the reviewer**
+- The manifest's pairs are `ScenarioPair(outgoing, incoming, is_transfer)` objects: the (outgoing id, incoming id) pair plus its expected answer, in one frozen object instead of parallel tuples.
+- A database seeded by task 6 has the same opening values as the generated balances only for the brokerage, so the warning names the other five accounts.
+- Task 6 tests changed as the criteria require: computed balances instead of fixed ones; `merchant_raw`, the uncategorized share, savings rows and purchase accounts on everyday rows only. The signs and the unknown-merchant range are checked on everyday rows, and scenario signs are checked per pair.
+- Integration tests fail on a stale task-6 database, which is expected (the criteria require a reset first).
+
+**Verified** in Compose project `budgetereng` (ports 55432/58000, throwaway password), not the developer's stack:
+- A task-6 database: migrated and seeded from an export of `3a08f43`. Then this task's `make seed` created 372 transactions (the scenario rows), printed the warning naming Joint Checking, Joint Savings, both cards and Sam's Checking, and exited 0. A second run created 0, warned again and exited 0. The stored balances were still task 6's values.
+- After `docker compose -p budgetereng down -v` and `make migrate`: `make test` gave 225 passed, 0 skipped on the empty migrated DB.
+- `make seed` twice: run 1 created 2/2/6/11/22/2789, run 2 created 0, exit 0, no warning. Every stored balance minus its stored transactions equals the opening balance. There are 372 `seed-scn-` rows, none with `is_transfer` true or notes.
+- `make test` twice on the seeded DB: 225 passed each time. The md5 over all rows of the six seed tables was identical before and after.
+- `make lint` passes. CI not checked (I don't push).
+- Teardown: `docker compose -p budgetereng down -v --rmi local` removed container `budgetereng-db-1`, volume `budgetereng_db-data` and network `budgetereng_default`. The image `budgetereng-api:latest` was then removed by its exact name. The scratch export and env file were deleted. `budgeter-dev` (stopped containers, `budgeter-dev_db-data`) was not touched.
+
 ## QA verdict
 
 (QA adds its PASS or FAIL verdict here.)
