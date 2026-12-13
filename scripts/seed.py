@@ -2,13 +2,14 @@
 
 Only ever run by hand. The database comes from DATABASE_URL. The whole seed is one
 transaction: on any failure nothing is saved and the exit code is non-zero. Running it
-again inserts nothing (see `seed_writer`).
+again inserts nothing (see `seed_writer`). If a seed account's stored balance differs from
+the generated one, it still exits 0 but warns that the volume should be reset.
 """
 
 import sys
 
 from seed_generator import generate_seed_data
-from seed_writer import SEED_TABLES, write_seed
+from seed_writer import SEED_TABLES, stale_balances, write_seed
 from sqlalchemy import Engine, inspect
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -40,13 +41,26 @@ def run(engine: Engine) -> int:
     try:
         with Session(engine) as session, session.begin():
             counts = write_seed(session, data)
+            stale = stale_balances(session, data)
     except SQLAlchemyError as exc:
         print(f"Seeding failed, nothing was saved ({type(exc).__name__}).", file=sys.stderr)
         return 1
 
     for table, count in counts.items():
         print(f"{table}: {count.created} created, {count.existing} already existed")
+    if stale:
+        print(stale_balance_warning(stale), file=sys.stderr)
     return 0
+
+
+def stale_balance_warning(account_names: list[str]) -> str:
+    """The warning for seed accounts whose stored balance is not the generated one."""
+    return (
+        f"Warning: the stored balance of {', '.join(account_names)} differs from the "
+        "generated seed balance (the database was probably seeded by an older version). "
+        "Balances are never updated. Reset the database volume, then run `make migrate` "
+        "and `make seed` again."
+    )
 
 
 def main() -> int:

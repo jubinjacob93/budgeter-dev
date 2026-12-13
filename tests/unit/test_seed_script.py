@@ -1,9 +1,10 @@
-"""Task 6: `scripts/seed.py` failure paths and isolation, without a real database."""
+"""Tasks 6 and 7: `scripts/seed.py` failure paths, warnings and isolation, without a database."""
 
 import ast
 from pathlib import Path
 
 import seed
+from seed_writer import SEED_TABLES, TableCount
 from sqlalchemy import create_engine
 
 from budgeter.core.database import build_engine
@@ -63,3 +64,42 @@ def test_nothing_else_runs_the_seed():
         if path.name != "test_seed_script.py":
             assert "seed" not in imported, path
         assert "scripts/seed.py" not in path.read_text() or path.name.startswith("test_seed"), path
+
+
+# Task 7: a database seeded by an older version keeps its stored balances.
+
+
+def test_stale_balance_warning_names_the_accounts_and_says_to_reset():
+    message = seed.stale_balance_warning(["Joint Checking", "Sam's Credit Card"])
+    assert "Joint Checking" in message and "Sam's Credit Card" in message
+    assert "volume" in message and "make seed" in message
+
+
+def test_stale_balances_print_a_warning_and_still_exit_0(monkeypatch, capsys):
+    # Empty tables with the seed's names, so the migration check passes; the writer and
+    # the balance check are replaced, so nothing here needs the real schema.
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        for table in SEED_TABLES:
+            conn.exec_driver_sql(f"create table {table} (id integer)")
+    counts = {table: TableCount(existing=1) for table in SEED_TABLES}
+    monkeypatch.setattr(seed, "write_seed", lambda session, data: counts)
+    monkeypatch.setattr(seed, "stale_balances", lambda session, data: ["Joint Checking"])
+
+    assert seed.run(engine) == 0
+
+    captured = capsys.readouterr()
+    assert "transactions: 0 created, 1 already existed" in captured.out
+    assert seed.stale_balance_warning(["Joint Checking"]) in captured.err
+
+
+def test_no_warning_when_balances_match(monkeypatch, capsys):
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        for table in SEED_TABLES:
+            conn.exec_driver_sql(f"create table {table} (id integer)")
+    monkeypatch.setattr(seed, "write_seed", lambda session, data: {})
+    monkeypatch.setattr(seed, "stale_balances", lambda session, data: [])
+
+    assert seed.run(engine) == 0
+    assert "Warning" not in capsys.readouterr().err

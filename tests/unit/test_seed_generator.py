@@ -1,4 +1,9 @@
-"""Task 6: the seed generator and catalog, checked without a database."""
+"""Task 6: the seed generator and catalog, checked without a database.
+
+Task 7 added scenario transactions (`seed-scn-` ids, tested in `test_seed_scenarios.py`).
+The task 6 rules about `merchant_raw`, the uncategorized share and purchase accounts now
+apply to everyday rows only, and balances are computed instead of fixed.
+"""
 
 import ast
 import datetime as dt
@@ -15,6 +20,7 @@ import pytest
 import seed_catalog as catalog
 import seed_generator
 from seed_generator import generate_seed_data, months
+from seed_scenarios import SCENARIO_TXN_ID_PREFIX
 
 from budgeter.core.models import AccountType, OwnerTag
 
@@ -31,6 +37,12 @@ def data():
 @pytest.fixture(scope="module")
 def txns(data):
     return data.transactions
+
+
+@pytest.fixture(scope="module")
+def everyday(txns):
+    """Task 6's transactions: everything except the task 7 scenario rows."""
+    return [t for t in txns if not t.provider_txn_id.startswith(SCENARIO_TXN_ID_PREFIX)]
 
 
 def merchant(name):
@@ -71,23 +83,30 @@ def test_accounts_match_the_household_table(data):
     assert all(a.owner_tag is not OwnerTag.PARTNER for a in data.accounts)
 
 
-def test_accounts_are_usd_with_stable_seed_ids_and_fixed_balances(data):
+def test_accounts_are_usd_with_stable_seed_ids_and_computed_balances(data, txns):
+    """Task 7 replaced task 6's fixed balances: opening balance plus every transaction."""
     ids = [a.provider_account_id for a in data.accounts]
     assert len(ids) == len(set(ids))
     for acc in data.accounts:
         assert acc.provider_account_id.startswith("seed-")
         assert acc.currency == "USD"
-        assert isinstance(acc.balance, Decimal)
-        assert acc.balance.as_tuple().exponent == -2
+        for value in (acc.opening_balance, acc.balance):
+            assert isinstance(value, Decimal)
+            assert value.as_tuple().exponent == -2
         if acc.type is AccountType.CREDIT_CARD:
+            assert acc.opening_balance < 0
             assert acc.balance < 0
         else:
+            assert acc.opening_balance > 0
             assert acc.balance > 0
+        own = sum(t.amount for t in txns if t.account == acc.provider_account_id)
+        assert acc.balance == acc.opening_balance + own
 
 
 def test_brokerage_has_a_balance_and_no_transactions(data, txns):
     (brokerage,) = [a for a in data.accounts if a.type is AccountType.BROKERAGE]
     assert brokerage.balance > 0
+    assert brokerage.balance == brokerage.opening_balance
     assert not [t for t in txns if t.account == brokerage.provider_account_id]
 
 
@@ -196,7 +215,7 @@ def test_every_month_has_each_required_kind_and_both_paychecks(data, txns):
         assert categories[catalog.SAVINGS_INTEREST] == 1, month
 
 
-def test_paychecks_interest_and_purchases_go_to_the_right_accounts(txns):
+def test_paychecks_interest_and_purchases_go_to_the_right_accounts(txns, everyday):
     paycheck_accounts = defaultdict(set)
     for t in txns:
         if t.category == catalog.PAYCHECK:
@@ -207,9 +226,10 @@ def test_paychecks_interest_and_purchases_go_to_the_right_accounts(txns):
     }
     interest = {t.account for t in txns if t.category == catalog.SAVINGS_INTEREST}
     assert interest == {catalog.JOINT_SAVINGS}
-    savings = [t for t in txns if t.account == catalog.JOINT_SAVINGS]
+    # Everyday rows only: transfers in and out of savings are scenario rows.
+    savings = [t for t in everyday if t.account == catalog.JOINT_SAVINGS]
     assert all(t.category == catalog.SAVINGS_INTEREST for t in savings)
-    purchase_accounts = {t.account for t in txns if t.category not in INCOME_CATEGORIES}
+    purchase_accounts = {t.account for t in everyday if t.category not in INCOME_CATEGORIES}
     assert purchase_accounts == {
         catalog.ALEX_CARD,
         catalog.SAM_CARD,
@@ -218,12 +238,18 @@ def test_paychecks_interest_and_purchases_go_to_the_right_accounts(txns):
     }
 
 
-def test_amounts_are_signed_two_place_decimals_inside_the_merchant_range(txns):
-    variant_owner = {v: m for m in catalog.MERCHANTS for v in m.raw_variants}
+def test_amounts_are_signed_two_place_decimals_inside_the_merchant_range(txns, everyday):
     for t in txns:
         assert isinstance(t.amount, Decimal)
         assert t.amount.as_tuple().exponent == -2
         assert t.amount != 0
+        if t.merchant:
+            m = merchant(t.merchant)
+            assert m.amount_min <= t.amount <= m.amount_max, t
+    # Signs by category, and the unknown-merchant range, for everyday rows. Scenario
+    # rows (transfer legs, uncategorized by design) are checked in test_seed_scenarios.
+    variant_owner = {v: m for m in catalog.MERCHANTS for v in m.raw_variants}
+    for t in everyday:
         if t.category in INCOME_CATEGORIES:
             assert t.amount > 0
         else:
@@ -235,10 +261,11 @@ def test_amounts_are_signed_two_place_decimals_inside_the_merchant_range(txns):
             assert catalog.UNKNOWN_AMOUNT_MIN <= t.amount <= catalog.UNKNOWN_AMOUNT_MAX, t
 
 
-def test_merchant_raw_comes_from_the_catalog(txns):
+def test_merchant_raw_comes_from_the_catalog(everyday):
+    """Everyday rows only (task 7): transfer and deposit descriptions are scenario rows."""
     raw_by_merchant = defaultdict(set)
     all_variants = {v for m in catalog.MERCHANTS for v in m.raw_variants}
-    for t in txns:
+    for t in everyday:
         if t.merchant:
             assert t.merchant_raw in merchant(t.merchant).raw_variants
             raw_by_merchant[t.merchant].add(t.merchant_raw)
@@ -248,13 +275,16 @@ def test_merchant_raw_comes_from_the_catalog(txns):
     assert all(len(raws) >= 2 for raws in raw_by_merchant.values())
 
 
-def test_uncategorized_share_and_split(txns):
-    uncategorized = [t for t in txns if t.category is None]
-    assert 0.03 <= len(uncategorized) / len(txns) <= 0.08
+def test_uncategorized_share_and_split(txns, everyday):
+    """The share is over everyday rows only (task 7); transfer legs are uncategorized."""
+    uncategorized = [t for t in everyday if t.category is None]
+    assert 0.03 <= len(uncategorized) / len(everyday) <= 0.08
     assert all(t.merchant is None for t in uncategorized)
     known = {v for m in catalog.MERCHANTS for v in m.raw_variants}
     assert any(t.merchant_raw in known for t in uncategorized)
     assert any(t.merchant_raw in catalog.UNKNOWN_MERCHANTS for t in uncategorized)
+    # NULL together, on every row.
+    assert all(t.merchant is None for t in txns if t.category is None)
     for t in txns:
         if t.category is not None:
             assert t.merchant is not None

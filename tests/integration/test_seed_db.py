@@ -1,4 +1,4 @@
-"""Task 6: the seed writer against a real database.
+"""Tasks 6 and 7: the seed writer against a real database.
 
 Every test runs inside the rolled-back `db_session`, so no seed rows are left behind, and
 none assumes an empty database: they pass whether or not `make seed` has been run.
@@ -12,8 +12,9 @@ from decimal import Decimal
 import pytest
 import seed_catalog as catalog
 from seed_generator import SeedData, SeedTransaction, generate_seed_data
-from seed_writer import SEED_TABLES, write_seed
-from sqlalchemy import func, select
+from seed_scenarios import SCENARIO_TXN_ID_PREFIX
+from seed_writer import SEED_TABLES, stale_balances, write_seed
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import DataError
 
 from budgeter.core.models import (
@@ -196,6 +197,22 @@ def test_second_run_creates_nothing_and_rows_match_the_generator(db_session, dat
         )
     }
     assert stored_txns == {t.provider_txn_id: t for t in data.transactions}
+    assert [i for i in stored_txns if i.startswith(SCENARIO_TXN_ID_PREFIX)]
+
+    # Task 7: each stored balance is the opening balance plus the stored seed rows.
+    for a in data.accounts:
+        stored_sum = db_session.scalar(
+            select(func.coalesce(func.sum(Transaction.amount), 0))
+            .join(Account, Transaction.account_id == Account.id)
+            .where(
+                Account.connection_id == connections[a.user_email].id,
+                Account.provider_account_id == a.provider_account_id,
+                Transaction.provider == Provider.SEED,
+            )
+        )
+        assert stored_accounts[(a.user_email, a.provider_account_id)][3] == (
+            a.opening_balance + stored_sum
+        )
     flags = db_session.execute(
         select(Transaction.is_transfer, Transaction.notes)
         .where(Transaction.provider == Provider.SEED)
@@ -336,3 +353,36 @@ def test_a_failing_step_saves_nothing_from_earlier_steps(db_session):
         write_seed(db_session, failing_data())
 
     assert rollback_rows(db_session) == (0, 0, 0)
+
+
+def test_a_database_seeded_by_task_6_gets_the_missing_rows_and_a_balance_warning(db_session, data):
+    """Recreate a task 6 database: no scenario rows and Joint Checking's old fixed balance."""
+    write_seed(db_session, data)
+    db_session.flush()
+    assert stale_balances(db_session, data) == []
+    scenario_ids = [
+        t.provider_txn_id
+        for t in data.transactions
+        if t.provider_txn_id.startswith(SCENARIO_TXN_ID_PREFIX)
+    ]
+    db_session.execute(
+        delete(Transaction).where(
+            Transaction.provider == Provider.SEED, Transaction.provider_txn_id.in_(scenario_ids)
+        )
+    )
+    joint = db_session.scalars(
+        select(Account).where(
+            Account.connection_id == seed_connections(db_session, data)[catalog.ALEX].id,
+            Account.provider_account_id == catalog.JOINT_CHECKING,
+        )
+    ).one()
+    joint.balance = Decimal("8412.37")  # task 6's fixed balance
+    db_session.flush()
+
+    counts = write_seed(db_session, data)
+    db_session.expire_all()
+
+    assert counts["transactions"].created == len(scenario_ids)
+    assert counts["accounts"].created == 0
+    assert stale_balances(db_session, data) == ["Joint Checking"]
+    assert db_session.get(Account, joint.id).balance == Decimal("8412.37")  # never updated

@@ -41,10 +41,15 @@ Goal: One command fills the database with a realistic fake household.
 Depends on: 5
 Description: Write a script in `scripts/`, run with `make seed`, that creates two users, each with their own `seed` connection, and checking, savings, credit card and brokerage accounts. Joint accounts sit under the first user's connection, tagged `joint`; the brokerage account has a balance only. Add 3+ years of everyday transactions (groceries, dining, gas, shopping, plus paychecks), with messy `merchant_raw` variants of each merchant, linked to temporary categories and merchants kept in one constants file, and a small share left uncategorized. Use a fixed random seed and stable `provider_txn_id` values so every run produces identical data and running it twice changes nothing. Holdings move to tasks 8 and 9.
 
-## 7. Generate seed data: special scenarios (M1)
-Goal: Seed data contains every case later features must detect.
+## 7. Generate seed data: transfers, card payments and balances (M1) ✅
+Goal: Money moves between the seed household's accounts realistically, and every balance follows from its transactions.
 Depends on: 6
-Description: Extend the seed script with monthly subscriptions (one with a price increase), a semi-annual bill, transfers between accounts, credit card payments, refunds, a few large one-off purchases and a Costco-style purchase suitable for splitting. Document each scenario so later tests can reference it.
+Description: Add transfers between accounts (including across the two users' connections), monthly credit card payments that pay the previous month in full, and a non-transfer decoy pair, as named scenarios in a manifest returned by the generator and documented in `_docs/seed-scenarios.md`. Scenario rows get their own `seed-scn-` ids and leave every everyday row unchanged; `is_transfer` stays false. Account balances become an opening balance plus every transaction, with checking and savings never negative and cards never positive at any month-end, replacing task 6's fixed balances.
+
+## 60. Generate seed data: refunds, subscriptions and purchases (M1)
+Goal: Seed data contains the refund, recurring-bill, split and large-purchase cases later features must detect.
+Depends on: 7
+Description: Add to task 7's scenario manifest and `_docs/seed-scenarios.md`: a Costco purchase (new merchant, Groceries, about $400–500 on Joint Checking) with a suggested three-way split in the manifest and no `transaction_splits` rows; a full same-month refund (Amazon) and a partial refund of a Target purchase posted in the following month, each positive, with the original's merchant, account and category and linked to it in the manifest; a new Subscriptions category (Bills & Utilities) with a Netflix-style subscription rising from $15.49 to $17.99 in one fixed month and a steady Spotify-style $11.99 one, charged on the same day every month on the first user's card; a car-insurance bill (new Insurance category) on Joint Checking every January and July, about $640 and rising slightly once a year; and three one-off purchases (about $1,900 laptop, $2,400 furniture, $3,100 home repair), each at least twice the largest everyday purchase. Keep task 7's id, everyday-row and balance rules (card payments and balances will change as charges are added). Narrow task 6's "amounts inside the merchant's range" and "each merchant appears with two or more raw values" criteria to everyday rows, and link tasks 15, 49, 50 and 51 to the scenario doc. After this task merges, the human resets the development database once and seeds again.
 
 ## 8. Define the provider interface and normalized models (M2)
 Goal: One contract that every data source implements.
@@ -79,11 +84,11 @@ Description: Choose the starting category list (reuse Monarch's categories from 
 ## 14. Detect transfers and card payments (M2)
 Goal: Money moving between the household's own accounts is excluded from spending.
 Depends on: 9
-Description: Detect opposite-amount pairs across the household's accounts within a short date window, plus credit card payments, and mark them `is_transfer`. Test against the seed scenarios so no card payment ever counts as spending.
+Description: Detect opposite-amount pairs across the household's accounts within a short date window, plus credit card payments, and mark them `is_transfer`. Test against [the seed scenarios](seed-scenarios.md) so no card payment ever counts as spending.
 
 ## 15. Net refunds against their category (M2)
 Goal: Refunds reduce spending in the original category instead of counting as income.
-Depends on: 13
+Depends on: 13, 60
 Description: Identify refunds (positive amounts from a merchant normally charged) and treat them as negative spending in the original category. Test with the seed refund scenarios, including a refund in a different month from the purchase.
 
 ## 16. Add user authentication (M2)
@@ -253,17 +258,17 @@ Description: Add a page listing connections and accounts with status, last sync 
 
 ## 49. Support split transactions (M7, optional)
 Goal: One purchase can be divided across several categories.
-Depends on: 17, 44
+Depends on: 17, 44, 60
 Description: Add API endpoints and UI to split a transaction into parts using `transaction_splits`, validating that parts sum to the original amount. Budgets and charts must use the split amounts; test with the seed Costco-style purchase.
 
 ## 50. Detect recurring bills (M7, optional)
 Goal: Subscriptions and bills are found automatically, with upcoming charges and price increases.
-Depends on: 12, 31
+Depends on: 12, 31, 60
 Description: Detect merchants charged at a regular interval with similar amounts, store them in `recurring_series`, predict the next charge and flag price increases. Add the `get_recurring` MCP tool and test against the seed subscriptions.
 
 ## 51. Add ntfy push notifications (M7)
 Goal: Phone alerts for budget overruns, large transactions and price increases.
-Depends on: 19, 24
+Depends on: 19, 24, 60
 Description: Send ntfy notifications from the scheduler for budget overruns and transactions above a configurable threshold, plus price increases if task 50 is done. Make sure each alert is sent only once.
 
 ## 52. Send the weekly summary email (M7)
@@ -273,8 +278,8 @@ Description: Compare 2–3 email services and record the choice in the plan. Add
 
 ## 53. Add demo mode (M7)
 Goal: Anyone can run the app on synthetic data with one command.
-Depends on: 7, 43
-Description: Implement `DEMO_MODE`, which loads seed data on startup and disables bank sync, notifications and email; chat works only if the user supplies an API key. The seed's fixed dates end on 2026-10-31, so demo mode must shift them forward or generate them relative to today, otherwise the current month is empty. Document the quickstart in the README.
+Depends on: 60, 43
+Description: Implement `DEMO_MODE`, which loads seed data on startup and disables bank sync, notifications and email; chat works only if the user supplies an API key. The seed's fixed dates end on 2026-10-31, so demo mode must shift them forward or generate them relative to today, otherwise the current month is empty. Dates in the seed scenario manifest (`_docs/seed-scenarios.md`), such as the subscription price-increase month, must shift with them. Document the quickstart in the README.
 
 ## 54. Write the README with screenshots (M7)
 Goal: The repository explains the project clearly to visitors.

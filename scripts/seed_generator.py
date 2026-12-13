@@ -1,22 +1,28 @@
-"""Pure generator for the seed household (task 6).
+"""Pure generator for the seed household (tasks 6 and 7).
 
 `generate_seed_data()` takes fixed inputs (the catalog and a random seed) and returns plain
 Python data. It never touches a database, the clock or the environment, so every call
 returns the same output. `seed_writer` saves it; task 8's seed provider reuses it.
 
-Determinism rules: use only the private `random.Random` instance, never the module-level
-`random` functions, the current date or time, or iteration over sets (whose order depends
-on PYTHONHASHSEED).
+Determinism rules (here and in `seed_scenarios`): use only the private `random.Random`
+instance, never the module-level `random` functions, the current date or time, or
+iteration over sets (whose order depends on PYTHONHASHSEED).
 """
 
 import calendar
+import dataclasses
 import datetime as dt
 import random
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from decimal import Decimal
+from types import MappingProxyType
 
 import seed_catalog as catalog
-from seed_catalog import SeedAccount, SeedCategory, SeedMerchant, SeedUser
+from seed_catalog import SeedAccount, SeedCategory, SeedMerchant, SeedTransaction, SeedUser
+from seed_scenarios import SeedScenario, build_scenarios
+
+__all__ = ["SeedData", "SeedScenario", "SeedTransaction", "generate_seed_data", "months"]
 
 RANDOM_SEED = 20230101
 
@@ -24,27 +30,19 @@ TXN_ID_PREFIX = "seed-"
 
 
 @dataclass(frozen=True)
-class SeedTransaction:
-    """One transaction. `merchant` and `category` are both None when uncategorized."""
-
-    provider_txn_id: str
-    account: str  # the account's provider_account_id
-    date: dt.date
-    amount: Decimal
-    merchant_raw: str
-    merchant: str | None  # normalized_name
-    category: str | None  # category name
-
-
-@dataclass(frozen=True)
 class SeedData:
-    """Everything the seed writes. Each user gets exactly one `seed` connection."""
+    """Everything the seed writes. Each user gets exactly one `seed` connection.
+
+    `scenarios` is the manifest of named scenarios (see `seed_scenarios`); it is for tests
+    and is never written to the database.
+    """
 
     users: tuple[SeedUser, ...]
     accounts: tuple[SeedAccount, ...]
     categories: tuple[SeedCategory, ...]
     merchants: tuple[SeedMerchant, ...]
     transactions: tuple[SeedTransaction, ...]
+    scenarios: Mapping[str, SeedScenario] = field(default_factory=lambda: MappingProxyType({}))
 
 
 def months(start: dt.date, end: dt.date) -> list[tuple[int, int]]:
@@ -143,7 +141,37 @@ def _month_transactions(
 
 
 def generate_seed_data(random_seed: int = RANDOM_SEED) -> SeedData:
-    """Build the whole seed household from the catalog. Pure: same input, same output."""
+    """Build the whole seed household from the catalog. Pure: same input, same output.
+
+    Everyday transactions come first, in the order task 6 produced them; scenario
+    transactions (`seed-scn-` ids) follow. Each account's `balance` is its opening balance
+    plus all of its transactions.
+    """
+    everyday = _everyday_transactions(random_seed)
+    month_list = months(catalog.START_DATE, catalog.END_DATE)
+    scenario_rows, scenarios = build_scenarios(everyday, month_list)
+    transactions = everyday + scenario_rows
+    totals: dict[str, Decimal] = {}
+    for t in transactions:
+        totals[t.account] = totals.get(t.account, Decimal("0.00")) + t.amount
+    accounts = tuple(
+        dataclasses.replace(
+            a, balance=a.opening_balance + totals.get(a.provider_account_id, Decimal("0.00"))
+        )
+        for a in catalog.ACCOUNTS
+    )
+    return SeedData(
+        users=catalog.USERS,
+        accounts=accounts,
+        categories=catalog.CATEGORIES,
+        merchants=catalog.MERCHANTS,
+        transactions=transactions,
+        scenarios=scenarios,
+    )
+
+
+def _everyday_transactions(random_seed: int) -> tuple[SeedTransaction, ...]:
+    """Task 6's transactions. Unchanged since then: a unit test pins their SHA-256."""
     rng = random.Random(random_seed)
     transactions = []
     for year, month in months(catalog.START_DATE, catalog.END_DATE):
@@ -162,10 +190,4 @@ def generate_seed_data(random_seed: int = RANDOM_SEED) -> SeedData:
                     category=merchant.category if merchant else None,
                 )
             )
-    return SeedData(
-        users=catalog.USERS,
-        accounts=catalog.ACCOUNTS,
-        categories=catalog.CATEGORIES,
-        merchants=catalog.MERCHANTS,
-        transactions=tuple(transactions),
-    )
+    return tuple(transactions)
