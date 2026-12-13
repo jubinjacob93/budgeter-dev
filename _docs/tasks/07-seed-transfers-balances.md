@@ -118,6 +118,63 @@ Task 6's criteria still hold for everyday rows. These ones are now explicitly li
 - `make lint` passes. CI not checked (I don't push).
 - Teardown: `docker compose -p budgetereng down -v --rmi local` removed container `budgetereng-db-1`, volume `budgetereng_db-data` and network `budgetereng_default`. The image `budgetereng-api:latest` was then removed by its exact name. The scratch export and env file were deleted. `budgeter-dev` (stopped containers, `budgeter-dev_db-data`) was not touched.
 
-## QA verdict
+## QA verdict: PASS
 
-(QA adds its PASS or FAIL verdict here.)
+Tested a fresh clone of `origin/task-07` at `a3df36c` in Compose project `budgeterqa` (ports 55433/58001, throwaway password, `.env` sourced into every command because the shell profile exports the dev `DATABASE_URL`). The developer's database (`budgeter-dev-db-1`, `budgeter-dev_db-data`) was never touched. Nothing in the code was changed.
+
+### Scenario rows and ids
+- [x] Scenarios in a new `scripts/seed_scenarios.py`; `generate_seed_data` still pure and returns one `SeedData` - PASS (code read; AST tests for the generator and the scenario module pass)
+- [x] Every everyday transaction unchanged - PASS. Recomputed the hash myself from a `3a08f43` worktree: 2,417 rows, `454ac045…947a02f`, which equals `EVERYDAY_SHA256`. Also on the stale DB: md5 of the 2,417 non-`seed-scn-` rows after this branch's seed equals the md5 of task 6's rows. The scenario module uses no randomness
+- [x] `seed-scn-` ids: name, month, unique, stable, never on everyday rows - PASS
+- [x] Scenario rows follow plan § 6 and task 6 (provider, notes, cents, signs, date range) - PASS (DB: 372 `seed-scn-` rows)
+- [x] Transfer and card-payment legs uncategorized, `is_transfer` false, bank-style descriptions - PASS
+
+### Scenarios
+- [x] `card_payment_alex` - PASS
+- [x] `card_payment_sam` - PASS
+- [x] Card payment amounts (previous month in full, opening balance in 2023-01, final balance = Oct 2026 net) - PASS
+- [x] `transfer_joint_to_savings` - PASS ($7,800/month)
+- [x] `transfer_sam_to_joint` crosses connections - PASS ($3,500/month)
+- [x] `transfer_savings_withdrawal` - PASS ($3,000 on 2025-08-04)
+- [x] Leg timing: 4 delayed pairs (+1 to +3 days), 2024-06-30 → 2024-07-01 crosses a month, none earlier - PASS
+- [x] `transfer_decoy` (REI purchase on Sam's Checking, `MOBILE DEPOSIT REF 0042` on Joint Checking a day later, not a transfer) - PASS
+
+### Balances
+- [x] Opening balances in the catalog, cards negative, brokerage = opening - PASS
+- [x] Balance = opening + all transactions - PASS (unit test; also stored balances after seeding: Joint Checking 12,034.55, Joint Savings 381,841.67, Sam's Checking 5,034.58, cards −846.16 / −748.17, brokerage 48,920.15)
+- [x] Month-end running balances: cash ≥ 0, cards ≤ 0 - PASS
+- [x] Checking ≤ $25,000 at every month-end - PASS
+- [x] Only transfer amounts and opening balances tuned - PASS (hash test)
+- [x] Task 6's fixed-balance criterion replaced, its tests changed to computed balances - PASS
+
+### Task 6 criteria narrowed to everyday rows
+- [x] `merchant_raw` catalog rule on everyday rows only - PASS
+- [x] Uncategorized share on everyday rows only - PASS
+- [x] Other task 6 criteria on the whole set (2,789 transactions, `is_transfer` false everywhere) - PASS
+
+### Manifest and documentation
+- [x] `SeedData.scenarios`: read-only mapping of frozen objects with name, description, ids, pairs, `is_transfer` - PASS
+- [x] Manifest unit tests (ids exist, one scenario per row, equal and opposite legs on different accounts, stable) - PASS
+- [x] `_docs/seed-scenarios.md` has a row per scenario, lookup example, id format, task 60 note - PASS
+- [x] Doc/manifest name-set test - PASS
+- [x] Writer insert-only, manifest not written - PASS (`stale_balances` only reads; AST test)
+
+### Existing development database
+- [x] Stale DB warns but still inserts - PASS. Reset the QA volume, ran `make migrate` + `make seed` with `3a08f43` code (2,417 transactions), then this branch's `make seed`: 372 created, 2,417 already existed, exit 0, stderr: "Warning: the stored balance of Joint Checking, Joint Savings, Alex's Credit Card, Sam's Checking, Sam's Credit Card differs from the generated seed balance … Balances are never updated. Reset the database volume, then run `make migrate` and `make seed` again." The account balances matched task 6's values exactly before and after (the brokerage was not named because its balance is the same in both)
+
+### Tests and checks
+- [x] Unit tests cover the rules without a database - PASS
+- [x] Writer-twice integration test passes - PASS
+- [x] Suite passes on an empty migrated DB and on a DB seeded twice with this code - PASS. Empty migrated DB: `make test` → 225 passed, 0 skipped. After `make seed` ×2 (run 1: 2/2/6/11/22/2789 created; run 2: 0 created, exit 0, no warning on stdout or stderr; md5 per table over all rows of users, connections, accounts, categories, merchants, transactions, raw_transactions, category_rules identical after run 1 and run 2): `make test` → 225 passed, 0 skipped, and the checksums were unchanged afterward
+- [x] `make lint` passes - PASS ("All checks passed!", 69 files already formatted). CI on `a3df36c` (PR #8): `lint-and-test` success, 225 passed
+
+### Documentation
+- [x] plan § 6 `accounts` note - PASS
+- [x] plan § 9 pointer to `_docs/seed-scenarios.md` - PASS
+- [x] tasks.md task 14 links the scenario doc - PASS
+
+No secrets, tokens or real financial data in the diff (`3a08f43..a3df36c`). No change to `src/`, migrations, `Makefile` or `Dockerfile`.
+
+Tests: `make test` (with the QA `.env` sourced), 225 passed, 0 failed, 0 skipped, both on the empty migrated DB and on the seeded DB.
+
+Cleanup: `docker compose -p budgeterqa down -v --rmi local` removed container `budgeterqa-db-1`, volume `budgeterqa_db-data` and network `budgeterqa_default`. It left the image `budgeterqa-api:latest` behind, so I removed it by its exact name. I also deleted the scratch clone, the `3a08f43` worktree inside it, and the helper files. `budgeter-dev-db-1` and `budgeter-dev_db-data` were not touched.

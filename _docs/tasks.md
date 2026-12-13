@@ -41,7 +41,7 @@ Goal: One command fills the database with a realistic fake household.
 Depends on: 5
 Description: Write a script in `scripts/`, run with `make seed`, that creates two users, each with their own `seed` connection, and checking, savings, credit card and brokerage accounts. Joint accounts sit under the first user's connection, tagged `joint`; the brokerage account has a balance only. Add 3+ years of everyday transactions (groceries, dining, gas, shopping, plus paychecks), with messy `merchant_raw` variants of each merchant, linked to temporary categories and merchants kept in one constants file, and a small share left uncategorized. Use a fixed random seed and stable `provider_txn_id` values so every run produces identical data and running it twice changes nothing. Holdings move to tasks 8 and 9.
 
-## 7. Generate seed data: transfers, card payments and balances (M1)
+## 7. Generate seed data: transfers, card payments and balances (M1) ✅
 Goal: Money moves between the seed household's accounts realistically, and every balance follows from its transactions.
 Depends on: 6
 Description: Add transfers between accounts (including across the two users' connections), monthly credit card payments that pay the previous month in full, and a non-transfer decoy pair, as named scenarios in a manifest returned by the generator and documented in `_docs/seed-scenarios.md`. Scenario rows get their own `seed-scn-` ids and leave every everyday row unchanged; `is_transfer` stays false. Account balances become an opening balance plus every transaction, with checking and savings never negative and cards never positive at any month-end, replacing task 6's fixed balances.
