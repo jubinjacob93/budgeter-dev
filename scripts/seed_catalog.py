@@ -1,4 +1,4 @@
-"""Constants for the synthetic seed household (task 6).
+"""Constants for the synthetic seed household (tasks 6, 7 and 60).
 
 Everything here is made up. Store and chain names are real brands used only as merchant
 names; people, employers and the bank are invented. Task 13 replaces `CATEGORIES` (and the
@@ -6,7 +6,8 @@ merchants' categories) with the real starting list, here in one place.
 
 Sign convention (plan § 6): negative means money leaves the account, positive means it
 comes in. Amount ranges and balances below follow it. Transfers, card payments and the
-other named scenarios (task 7) are defined in `seed_scenarios`.
+other named scenarios (tasks 7 and 60) are defined in `seed_scenarios`; the merchants only
+those scenarios use are in `SCENARIO_MERCHANTS`.
 """
 
 import datetime as dt
@@ -176,8 +177,11 @@ PHARMACY = "Pharmacy"
 ENTERTAINMENT = "Entertainment"
 PAYCHECK = "Paycheck"
 SAVINGS_INTEREST = "Savings Interest"
+SUBSCRIPTIONS = "Subscriptions"
+INSURANCE = "Insurance"
 
-# Temporary list; task 13 replaces it.
+# Temporary list; task 13 replaces it. The everyday generator never iterates this tuple,
+# so adding a category here (task 60: Subscriptions, Insurance) changes no everyday row.
 CATEGORIES = (
     SeedCategory(GROCERIES, "Food & Dining"),
     SeedCategory(RESTAURANTS, "Food & Dining"),
@@ -190,6 +194,8 @@ CATEGORIES = (
     SeedCategory(ENTERTAINMENT, "Entertainment"),
     SeedCategory(PAYCHECK, "Income"),
     SeedCategory(SAVINGS_INTEREST, "Income"),
+    SeedCategory(SUBSCRIPTIONS, "Bills & Utilities"),
+    SeedCategory(INSURANCE, "Bills & Utilities"),
 )
 
 # How many categorized purchases each spending category gets per month (inclusive).
@@ -375,6 +381,70 @@ MERCHANTS = (
         ["EVERGREEN BANK INTEREST PAYMENT", "Interest Paid - EVERGREEN BANK"],
         "8.00",
         "42.00",
+    ),
+)
+
+COSTCO = "Costco"
+NETFLIX = "Netflix"
+SPOTIFY = "Spotify"
+CASCADE_MUTUAL = "Cascade Mutual Insurance"
+BEST_BUY = "Best Buy"
+IKEA = "IKEA"
+NORTHGATE_REPAIR = "Northgate Home Repair"
+
+# Merchants that appear only in task 60's scenario rows (`seed_scenarios`). They are kept
+# out of `MERCHANTS` on purpose: the everyday generator draws from `MERCHANTS`, so adding a
+# merchant there would change the random stream and every everyday row. `SeedData.merchants`
+# holds both tuples. The insurer and the contractor are invented.
+SCENARIO_MERCHANTS = (
+    _m(
+        COSTCO,
+        GROCERIES,
+        ["COSTCO WHSE #0110 SEATTLE WA", "COSTCO WHOLESALE 0110", "Costco Whse"],
+        "-550.00",
+        "-350.00",
+    ),
+    _m(
+        NETFLIX,
+        SUBSCRIPTIONS,
+        ["NETFLIX.COM LOS GATOS CA", "NETFLIX.COM", "Netflix"],
+        "-20.00",
+        "-15.00",
+    ),
+    _m(
+        SPOTIFY,
+        SUBSCRIPTIONS,
+        ["SPOTIFY USA", "SPOTIFY P1A2B3C4D5 NEW YORK NY", "Spotify"],
+        "-15.00",
+        "-10.00",
+    ),
+    _m(
+        CASCADE_MUTUAL,
+        INSURANCE,
+        ["CASCADE MUTUAL INS PREM 88213", "CASCADE MUTUAL INSURANCE AUTOPAY"],
+        "-700.00",
+        "-580.00",
+    ),
+    _m(
+        BEST_BUY,
+        SHOPPING,
+        ["BEST BUY #00412 SEATTLE WA", "BESTBUY.COM 00412", "Best Buy"],
+        "-2200.00",
+        "-1600.00",
+    ),
+    _m(
+        IKEA,
+        HOME_IMPROVEMENT,
+        ["IKEA #0410 RENTON WA", "IKEA.COM US ONLINE", "Ikea"],
+        "-2800.00",
+        "-2000.00",
+    ),
+    _m(
+        NORTHGATE_REPAIR,
+        HOME_IMPROVEMENT,
+        ["NORTHGATE HOME REPAIR LLC", "SQ *NORTHGATE HOME REPAIR SEATTLE WA"],
+        "-3500.00",
+        "-2700.00",
     ),
 )
 
