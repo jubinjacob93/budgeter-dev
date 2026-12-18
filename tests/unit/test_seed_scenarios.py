@@ -17,8 +17,8 @@ from pathlib import Path
 
 import pytest
 import seed_catalog as catalog
-from seed_generator import generate_seed_data, months
 import seed_scenarios
+from seed_generator import generate_seed_data, months
 from seed_scenarios import SCENARIO_TXN_ID_PREFIX, RefundLink, SplitPart
 
 from budgeter.core.models import AccountType
