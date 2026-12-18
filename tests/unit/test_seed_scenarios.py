@@ -1,4 +1,5 @@
-"""Task 7: seed scenarios (transfers, card payments, a decoy), balances and the manifest.
+"""Seed scenarios, balances and the manifest: transfers, card payments and a decoy (task 7);
+refunds, a purchase to split, subscriptions, a semi-annual bill and large purchases (task 60).
 
 Checked without a database. Scenarios are found by name in the manifest; no test writes a
 scenario transaction id.
@@ -17,7 +18,8 @@ from pathlib import Path
 import pytest
 import seed_catalog as catalog
 from seed_generator import generate_seed_data, months
-from seed_scenarios import SCENARIO_TXN_ID_PREFIX
+import seed_scenarios
+from seed_scenarios import SCENARIO_TXN_ID_PREFIX, RefundLink, SplitPart
 
 from budgeter.core.models import AccountType
 
@@ -30,7 +32,7 @@ SCENARIO_DOC = ROOT / "_docs" / "seed-scenarios.md"
 EVERYDAY_SHA256 = "454ac045929ec5af8861dba93dde48f29f3c47e234a7e4f92c5c4a463947a02f"
 EVERYDAY_COUNT = 2417
 
-SCENARIOS = {
+TASK_7_SCENARIOS = {
     "card_payment_alex",
     "card_payment_sam",
     "transfer_joint_to_savings",
@@ -38,7 +40,24 @@ SCENARIOS = {
     "transfer_savings_withdrawal",
     "transfer_decoy",
 }
-TRANSFER_SCENARIOS = SCENARIOS - {"transfer_decoy"}
+TASK_60_SCENARIOS = {
+    "costco_split_purchase",
+    "refund_same_month",
+    "refund_cross_month",
+    "subscription_price_increase",
+    "subscription_steady",
+    "bill_car_insurance",
+    "large_purchase_laptop",
+    "large_purchase_furniture",
+    "large_purchase_home_repair",
+}
+SCENARIOS = TASK_7_SCENARIOS | TASK_60_SCENARIOS
+TRANSFER_SCENARIOS = TASK_7_SCENARIOS - {"transfer_decoy"}
+LARGE_PURCHASES = {
+    "large_purchase_laptop",
+    "large_purchase_furniture",
+    "large_purchase_home_repair",
+}
 CARD_SCENARIOS = {
     "card_payment_alex": (catalog.JOINT_CHECKING, catalog.ALEX_CARD),
     "card_payment_sam": (catalog.SAM_CHECKING, catalog.SAM_CARD),
@@ -123,17 +142,27 @@ def test_scenario_module_has_no_randomness_clock_or_environment():
     assert not {n for n in names if n.startswith(("sqlalchemy", "budgeter.core.database"))}
 
 
+def scenario_month(by_id, scenario, txn_id):
+    """The month an id must carry: a pair's outgoing leg's, a refund's original's, or else
+    the row's own."""
+    for pair in scenario.pairs:
+        if txn_id in (pair.outgoing, pair.incoming):
+            return month_of(by_id[pair.outgoing].date)
+    for link in scenario.refunds:
+        if txn_id == link.refund:
+            return month_of(by_id[link.original].date)
+    return month_of(by_id[txn_id].date)
+
+
 def test_scenario_ids_are_prefixed_named_dated_unique_and_stable(data, by_id, everyday):
     ids = [t.provider_txn_id for t in data.transactions]
     assert len(ids) == len(set(ids))
     assert not [t for t in everyday if t.provider_txn_id.startswith(SCENARIO_TXN_ID_PREFIX)]
     for name, scenario in data.scenarios.items():
-        for pair in scenario.pairs:
-            month = by_id[pair.outgoing].date.strftime("%Y-%m")
-            for txn_id in (pair.outgoing, pair.incoming):
-                assert txn_id.startswith(SCENARIO_TXN_ID_PREFIX)
-                assert name.replace("_", "-") in txn_id
-                assert month in txn_id
+        for txn_id in scenario.transaction_ids:
+            year, month = scenario_month(by_id, scenario, txn_id)
+            leg = "out" if by_id[txn_id].amount < 0 else "in"
+            assert txn_id == f"seed-scn-{name.replace('_', '-')}-{year:04d}-{month:02d}-{leg}"
     again = [t.provider_txn_id for t in generate_seed_data().transactions]
     assert again == ids
 
@@ -273,6 +302,173 @@ def test_transfer_decoy_is_a_purchase_and_a_same_amount_deposit(data, by_id):
     assert re.fullmatch(r"MOBILE DEPOSIT REF \d{4}", deposit.merchant_raw)
 
 
+# Task 60 scenarios
+
+
+def rows_of(data, by_id, name):
+    return [by_id[i] for i in data.scenarios[name].transaction_ids]
+
+
+def any_merchant(name):
+    return next(
+        m for m in (*catalog.MERCHANTS, *catalog.SCENARIO_MERCHANTS) if m.normalized_name == name
+    )
+
+
+def test_every_task_60_row_is_categorized_as_its_merchant_with_a_catalog_variant(data, by_id):
+    for name in TASK_60_SCENARIOS:
+        for t in rows_of(data, by_id, name):
+            assert t.merchant is not None and t.category is not None, t
+            merchant = any_merchant(t.merchant)
+            assert t.category == merchant.category
+            assert t.merchant_raw in merchant.raw_variants
+
+
+def test_task_60_charges_are_inside_their_merchant_range(data, by_id):
+    """Every charge (negative row); refunds are positive and checked below."""
+    for name in TASK_60_SCENARIOS:
+        for t in rows_of(data, by_id, name):
+            if t.amount < 0:
+                merchant = any_merchant(t.merchant)
+                assert merchant.amount_min <= t.amount <= merchant.amount_max, t
+
+
+def test_task_60_scenarios_share_no_row_and_have_no_pairs(data):
+    seen = Counter()
+    for name in TASK_60_SCENARIOS:
+        assert data.scenarios[name].pairs == ()
+        seen.update(data.scenarios[name].transaction_ids)
+    assert set(seen.values()) == {1}
+
+
+def test_only_the_costco_and_refund_scenarios_have_the_new_fields(data):
+    for name, scenario in data.scenarios.items():
+        if name not in {"refund_same_month", "refund_cross_month"}:
+            assert scenario.refunds == ()
+        if name != "costco_split_purchase":
+            assert scenario.suggested_split == ()
+
+
+def test_costco_purchase_and_its_suggested_split(data, by_id):
+    scenario = data.scenarios["costco_split_purchase"]
+    (t,) = rows_of(data, by_id, "costco_split_purchase")
+    assert t.merchant == "Costco"
+    assert t.account == catalog.JOINT_CHECKING
+    assert t.category == catalog.GROCERIES
+    assert Decimal("-500.00") <= t.amount <= Decimal("-400.00")
+    parts = scenario.suggested_split
+    assert len(parts) == 3
+    assert all(isinstance(p, SplitPart) for p in parts)
+    assert len({p.category for p in parts}) == 3
+    assert {p.category for p in parts} <= {c.name for c in data.categories}
+    assert all(p.amount < 0 and p.amount.as_tuple().exponent == -2 for p in parts)
+    assert sum(p.amount for p in parts) == t.amount
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        parts[0].amount = Decimal("0.00")
+
+
+@pytest.mark.parametrize(
+    ("name", "merchant", "card", "same_month"),
+    [
+        ("refund_same_month", "Amazon", catalog.ALEX_CARD, True),
+        ("refund_cross_month", "Target", catalog.SAM_CARD, False),
+    ],
+)
+def test_refund_is_linked_to_its_purchase(data, by_id, name, merchant, card, same_month):
+    scenario = data.scenarios[name]
+    (link,) = scenario.refunds
+    assert isinstance(link, RefundLink)
+    assert link.is_transfer is False
+    assert set(scenario.transaction_ids) == {link.original, link.refund}
+    purchase, refund = by_id[link.original], by_id[link.refund]
+    assert purchase.merchant == merchant == refund.merchant
+    assert purchase.account == card == refund.account
+    assert purchase.category == refund.category
+    catalog_merchant = any_merchant(merchant)
+    assert catalog_merchant in catalog.MERCHANTS
+    assert catalog_merchant.amount_min <= purchase.amount <= catalog_merchant.amount_max
+    assert refund.merchant_raw in catalog_merchant.raw_variants
+    assert purchase.amount < 0 < refund.amount
+    assert refund.date > purchase.date
+    if same_month:
+        assert refund.amount == -purchase.amount
+        assert month_of(refund.date) == month_of(purchase.date)
+    else:
+        assert refund.amount < -purchase.amount
+        year, month = month_of(purchase.date)
+        assert month_of(refund.date) == ((year + 1, 1) if month == 12 else (year, month + 1))
+    # The refund's id keeps the purchase's month, like task 7's delayed incoming legs.
+    assert link.refund == link.original.removesuffix("-out") + "-in"
+
+
+def monthly_charges(data, by_id, name):
+    return sorted(rows_of(data, by_id, name), key=lambda t: t.date)
+
+
+@pytest.mark.parametrize(
+    ("name", "merchant"),
+    [("subscription_price_increase", "Netflix"), ("subscription_steady", "Spotify")],
+)
+def test_subscription_every_month_same_day_same_description(data, by_id, name, merchant):
+    charges = monthly_charges(data, by_id, name)
+    assert [month_of(t.date) for t in charges] == ALL_MONTHS
+    assert len({t.date.day for t in charges}) == 1
+    assert len({t.merchant_raw for t in charges}) == 1
+    assert {t.account for t in charges} == {catalog.ALEX_CARD}
+    assert {t.merchant for t in charges} == {merchant}
+
+
+def test_subscription_prices(data, by_id):
+    netflix = monthly_charges(data, by_id, "subscription_price_increase")
+    for t in netflix:
+        expected = "-15.49" if month_of(t.date) <= (2025, 3) else "-17.99"
+        assert t.amount == Decimal(expected), t
+    spotify = monthly_charges(data, by_id, "subscription_steady")
+    assert {t.amount for t in spotify} == {Decimal("-11.99")}
+    assert netflix[0].date.day != spotify[0].date.day
+
+
+def test_car_insurance_every_january_and_july_rising_each_january(data, by_id):
+    charges = monthly_charges(data, by_id, "bill_car_insurance")
+    assert [month_of(t.date) for t in charges] == [
+        (year, month) for year in (2023, 2024, 2025, 2026) for month in (1, 7)
+    ]
+    assert len({t.date.day for t in charges}) == 1
+    assert {t.account for t in charges} == {catalog.JOINT_CHECKING}
+    assert {t.category for t in charges} == {catalog.INSURANCE}
+    by_year = defaultdict(set)
+    for t in charges:
+        by_year[t.date.year].add(t.amount)
+    yearly = [by_year[year] for year in sorted(by_year)]
+    assert all(len(amounts) == 1 for amounts in yearly), "same amount in January and July"
+    premiums = [-next(iter(amounts)) for amounts in yearly]
+    assert premiums == sorted(premiums) and len(set(premiums)) == len(premiums)
+    assert all(Decimal("580.00") <= p <= Decimal("700.00") for p in premiums)
+    assert premiums[-1] - premiums[0] < Decimal("100.00"), "rises only a little"
+
+
+@pytest.mark.parametrize(
+    ("name", "merchant", "account_id", "about"),
+    [
+        ("large_purchase_laptop", "Best Buy", catalog.ALEX_CARD, 1900),
+        ("large_purchase_furniture", "IKEA", catalog.ALEX_CARD, 2400),
+        ("large_purchase_home_repair", catalog.NORTHGATE_REPAIR, catalog.JOINT_CHECKING, 3100),
+    ],
+)
+def test_large_purchase(data, by_id, everyday, name, merchant, account_id, about):
+    (t,) = rows_of(data, by_id, name)
+    assert (t.merchant, t.account) == (merchant, account_id)
+    assert abs(-t.amount - about) <= Decimal("0.05") * about
+    largest_everyday = max(-e.amount for e in everyday if e.amount < 0)
+    assert -t.amount >= 2 * largest_everyday
+
+
+def test_laptop_and_furniture_are_in_different_months(data, by_id):
+    (laptop,) = rows_of(data, by_id, "large_purchase_laptop")
+    (furniture,) = rows_of(data, by_id, "large_purchase_furniture")
+    assert month_of(laptop.date) != month_of(furniture.date)
+
+
 # Balances
 
 
@@ -324,6 +520,27 @@ def test_checking_never_ends_a_month_above_25000(data, provider_account_id):
     assert max(month_end_balances(data, provider_account_id).values()) <= Decimal("25000.00")
 
 
+def test_savings_covers_the_withdrawal_on_its_day(data, by_id):
+    """End of the withdrawal's day, after its outgoing leg, not only at month-end."""
+    ((out, _),) = legs(data, by_id, "transfer_savings_withdrawal")
+    assert out.date == dt.date(2025, 8, 4)
+    assert out.amount == Decimal("-3000.00")
+    rows = [t for t in data.transactions if t.account == catalog.JOINT_SAVINGS]
+    balance = account(catalog.JOINT_SAVINGS).opening_balance + sum(
+        (t.amount for t in rows if t.date <= out.date), Decimal("0.00")
+    )
+    assert balance >= 0
+
+
+def test_monthly_transfer_amounts_are_the_documented_ones(data, by_id):
+    """The doc shows the amounts in `seed_scenarios`; neither is pinned here."""
+    doc = SCENARIO_DOC.read_text()
+    for flow in seed_scenarios.MONTHLY_TRANSFERS:
+        assert {inc.amount for _, inc in legs(data, by_id, flow.name)} == {flow.amount}
+        row = next(line for line in doc.splitlines() if line.startswith(f"| `{flow.name}` |"))
+        assert f"${flow.amount:,.2f}" in row
+
+
 # Manifest and documentation
 
 
@@ -344,12 +561,18 @@ def test_every_manifest_id_exists_and_every_scenario_row_has_one_scenario(
     data, by_id, scenario_rows
 ):
     owners = Counter()
-    for scenario in data.scenarios.values():
+    for name, scenario in data.scenarios.items():
         ids = scenario.transaction_ids
+        assert ids
         assert len(ids) == len(set(ids))
         assert set(ids) <= set(by_id)
         paired = {i for p in scenario.pairs for i in (p.outgoing, p.incoming)}
-        assert paired == set(ids)
+        if name in TASK_7_SCENARIOS:
+            assert paired == set(ids)
+        else:
+            assert not scenario.pairs
+        for link in scenario.refunds:
+            assert {link.original, link.refund} <= set(ids)
         owners.update(ids)
     assert set(owners) == {t.provider_txn_id for t in scenario_rows}
     assert set(owners.values()) == {1}
