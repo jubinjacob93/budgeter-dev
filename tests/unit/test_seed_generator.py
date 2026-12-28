@@ -3,6 +3,11 @@
 Task 7 added scenario transactions (`seed-scn-` ids, tested in `test_seed_scenarios.py`).
 The task 6 rules about `merchant_raw`, the uncategorized share and purchase accounts now
 apply to everyday rows only, and balances are computed instead of fixed.
+
+Task 60 narrowed two more task 6 rules to everyday rows: amounts inside the merchant's
+catalog range (a refund is positive while its merchant's range is negative), and two or
+more distinct `merchant_raw` values per merchant in the generated data (for the merchants
+in `catalog.MERCHANTS`; the scenario-only merchants appear once or with one description).
 """
 
 import ast
@@ -46,7 +51,10 @@ def everyday(txns):
 
 
 def merchant(name):
-    return next(m for m in catalog.MERCHANTS if m.normalized_name == name)
+    """A merchant from either catalog tuple: everyday or scenario-only (task 60)."""
+    return next(
+        m for m in (*catalog.MERCHANTS, *catalog.SCENARIO_MERCHANTS) if m.normalized_name == name
+    )
 
 
 def account(provider_account_id):
@@ -243,6 +251,9 @@ def test_amounts_are_signed_two_place_decimals_inside_the_merchant_range(txns, e
         assert isinstance(t.amount, Decimal)
         assert t.amount.as_tuple().exponent == -2
         assert t.amount != 0
+    # Inside the merchant's range: everyday rows only (task 60). Scenario amounts, such as
+    # a positive refund of a purchase, are checked in test_seed_scenarios.
+    for t in everyday:
         if t.merchant:
             m = merchant(t.merchant)
             assert m.amount_min <= t.amount <= m.amount_max, t
@@ -262,7 +273,10 @@ def test_amounts_are_signed_two_place_decimals_inside_the_merchant_range(txns, e
 
 
 def test_merchant_raw_comes_from_the_catalog(everyday):
-    """Everyday rows only (task 7): transfer and deposit descriptions are scenario rows."""
+    """Everyday rows only (task 7): transfer and deposit descriptions are scenario rows.
+
+    The two-raw-values rule covers the merchants in `catalog.MERCHANTS` only (task 60).
+    """
     raw_by_merchant = defaultdict(set)
     all_variants = {v for m in catalog.MERCHANTS for v in m.raw_variants}
     for t in everyday:
@@ -283,12 +297,43 @@ def test_uncategorized_share_and_split(txns, everyday):
     known = {v for m in catalog.MERCHANTS for v in m.raw_variants}
     assert any(t.merchant_raw in known for t in uncategorized)
     assert any(t.merchant_raw in catalog.UNKNOWN_MERCHANTS for t in uncategorized)
+    assert not [t for t in uncategorized if t.merchant_raw in scenario_variants()]
     # NULL together, on every row.
     assert all(t.merchant is None for t in txns if t.category is None)
     for t in txns:
         if t.category is not None:
             assert t.merchant is not None
             assert t.category == merchant(t.merchant).category
+
+
+def scenario_variants():
+    return {v for m in catalog.SCENARIO_MERCHANTS for v in m.raw_variants}
+
+
+def test_scenario_merchants_stay_out_of_the_everyday_draw(data, everyday):
+    """Task 60's merchants are only in `SCENARIO_MERCHANTS`, and no everyday row uses them."""
+    everyday_names = {m.normalized_name for m in catalog.MERCHANTS}
+    scenario_names = {m.normalized_name for m in catalog.SCENARIO_MERCHANTS}
+    assert not everyday_names & scenario_names
+    assert data.merchants == catalog.MERCHANTS + catalog.SCENARIO_MERCHANTS
+    assert not [t for t in everyday if t.merchant in scenario_names]
+    assert not [t for t in everyday if t.merchant_raw in scenario_variants()]
+
+
+def test_task_60_categories_and_merchants(data):
+    groups = {c.name: c.group_name for c in data.categories}
+    assert groups[catalog.SUBSCRIPTIONS] == "Bills & Utilities"
+    assert groups[catalog.INSURANCE] == "Bills & Utilities"
+    expected = {
+        "Costco": catalog.GROCERIES,
+        "Netflix": catalog.SUBSCRIPTIONS,
+        "Spotify": catalog.SUBSCRIPTIONS,
+        catalog.CASCADE_MUTUAL: catalog.INSURANCE,
+        "Best Buy": catalog.SHOPPING,
+        "IKEA": catalog.HOME_IMPROVEMENT,
+        catalog.NORTHGATE_REPAIR: catalog.HOME_IMPROVEMENT,
+    }
+    assert {m.normalized_name: m.category for m in catalog.SCENARIO_MERCHANTS} == expected
 
 
 def test_provider_txn_ids_are_unique_and_prefixed(txns):

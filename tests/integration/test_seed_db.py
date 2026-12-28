@@ -1,4 +1,4 @@
-"""Tasks 6 and 7: the seed writer against a real database.
+"""Tasks 6, 7 and 60: the seed writer against a real database.
 
 Every test runs inside the rolled-back `db_session`, so no seed rows are left behind, and
 none assumes an empty database: they pass whether or not `make seed` has been run.
@@ -11,6 +11,7 @@ from decimal import Decimal
 
 import pytest
 import seed_catalog as catalog
+import seed_scenarios
 from seed_generator import SeedData, SeedTransaction, generate_seed_data
 from seed_scenarios import SCENARIO_TXN_ID_PREFIX
 from seed_writer import SEED_TABLES, stale_balances, write_seed
@@ -386,3 +387,78 @@ def test_a_database_seeded_by_task_6_gets_the_missing_rows_and_a_balance_warning
     assert counts["accounts"].created == 0
     assert stale_balances(db_session, data) == ["Joint Checking"]
     assert db_session.get(Account, joint.id).balance == Decimal("8412.37")  # never updated
+
+
+def test_a_database_seeded_by_task_7_gets_the_task_60_rows_and_a_balance_warning(db_session, data):
+    """Recreate a task 7 database: no task 60 categories, merchants or scenario rows, the
+    old $7,800 savings transfer, and balances that are not the generated ones."""
+    write_seed(db_session, data)
+    db_session.flush()
+    new_categories = [catalog.SUBSCRIPTIONS, catalog.INSURANCE]
+    new_merchants = [m.normalized_name for m in catalog.SCENARIO_MERCHANTS]
+    task_7_names = {
+        seed_scenarios.CARD_PAYMENT_ALEX,
+        seed_scenarios.CARD_PAYMENT_SAM,
+        seed_scenarios.TRANSFER_JOINT_TO_SAVINGS,
+        seed_scenarios.TRANSFER_SAM_TO_JOINT,
+        seed_scenarios.TRANSFER_SAVINGS_WITHDRAWAL,
+        seed_scenarios.TRANSFER_DECOY,
+    }
+    task_60_names = [name for name in data.scenarios if name not in task_7_names]
+    task_60_ids = [i for n in task_60_names for i in data.scenarios[n].transaction_ids]
+    assert len(task_60_names) == 9
+    db_session.execute(
+        delete(Transaction).where(
+            Transaction.provider == Provider.SEED, Transaction.provider_txn_id.in_(task_60_ids)
+        )
+    )
+    db_session.execute(delete(Merchant).where(Merchant.normalized_name.in_(new_merchants)))
+    db_session.execute(delete(Category).where(Category.name.in_(new_categories)))
+    old_transfer = Decimal("7800.00")
+    for pair in data.scenarios[seed_scenarios.TRANSFER_JOINT_TO_SAVINGS].pairs:
+        for txn_id, amount in ((pair.outgoing, -old_transfer), (pair.incoming, old_transfer)):
+            db_session.execute(
+                Transaction.__table__.update()
+                .where(
+                    Transaction.provider == Provider.SEED,
+                    Transaction.provider_txn_id == txn_id,
+                )
+                .values(amount=amount)
+            )
+    connection_id = seed_connections(db_session, data)[catalog.ALEX].id
+    old_balances = {
+        catalog.JOINT_CHECKING: Decimal("7904.00"),
+        catalog.JOINT_SAVINGS: Decimal("1.00"),
+    }
+    for provider_account_id, balance in old_balances.items():
+        db_session.scalars(
+            select(Account).where(
+                Account.connection_id == connection_id,
+                Account.provider_account_id == provider_account_id,
+            )
+        ).one().balance = balance
+    db_session.flush()
+    before = snapshot(db_session, data)
+    db_session.expunge_all()
+
+    counts = write_seed(db_session, data)
+    db_session.flush()
+    db_session.expunge_all()
+
+    assert counts["categories"].created == len(new_categories)
+    assert counts["merchants"].created == len(new_merchants)
+    assert counts["transactions"].created == len(task_60_ids)
+    assert counts["accounts"].created == 0 and counts["users"].created == 0
+    after = snapshot(db_session, data)
+    for table, rows in before.items():
+        assert set(rows) <= set(after[table]), f"an existing {table} row changed"
+    assert len(after["transactions"]) - len(before["transactions"]) == len(task_60_ids)
+    assert stale_balances(db_session, data) == ["Joint Checking", "Joint Savings"]
+    # The old transfer rows stay as they were: the writer never updates a row.
+    out_id = data.scenarios[seed_scenarios.TRANSFER_JOINT_TO_SAVINGS].pairs[0].outgoing
+    stored = db_session.scalar(
+        select(Transaction.amount).where(
+            Transaction.provider == Provider.SEED, Transaction.provider_txn_id == out_id
+        )
+    )
+    assert stored == -old_transfer

@@ -1,4 +1,4 @@
-"""Pure generator for the seed household (tasks 6 and 7).
+"""Pure generator for the seed household (tasks 6, 7 and 60).
 
 `generate_seed_data()` takes fixed inputs (the catalog and a random seed) and returns plain
 Python data. It never touches a database, the clock or the environment, so every call
@@ -164,7 +164,7 @@ def generate_seed_data(random_seed: int = RANDOM_SEED) -> SeedData:
         users=catalog.USERS,
         accounts=accounts,
         categories=catalog.CATEGORIES,
-        merchants=catalog.MERCHANTS,
+        merchants=catalog.MERCHANTS + catalog.SCENARIO_MERCHANTS,
         transactions=transactions,
         scenarios=scenarios,
     )

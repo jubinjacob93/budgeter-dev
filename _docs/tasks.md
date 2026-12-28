@@ -89,7 +89,7 @@ Description: Detect opposite-amount pairs across the household's accounts within
 ## 15. Net refunds against their category (M2)
 Goal: Refunds reduce spending in the original category instead of counting as income.
 Depends on: 13, 60
-Description: Identify refunds (positive amounts from a merchant normally charged) and treat them as negative spending in the original category. Test with the seed refund scenarios, including a refund in a different month from the purchase.
+Description: Identify refunds (positive amounts from a merchant normally charged) and treat them as negative spending in the original category. Test with [the seed refund scenarios](seed-scenarios.md), including a refund in a different month from the purchase.
 
 ## 16. Add user authentication (M2)
 Goal: Each household member logs in with their own account.
@@ -259,15 +259,15 @@ Description: Add a page listing connections and accounts with status, last sync 
 ## 49. Support split transactions (M7, optional)
 Goal: One purchase can be divided across several categories.
 Depends on: 17, 44, 60
-Description: Add API endpoints and UI to split a transaction into parts using `transaction_splits`, validating that parts sum to the original amount. Budgets and charts must use the split amounts; test with the seed Costco-style purchase.
+Description: Add API endpoints and UI to split a transaction into parts using `transaction_splits`, validating that parts sum to the original amount. Budgets and charts must use the split amounts; test with [the seed Costco-style purchase](seed-scenarios.md).
 
 ## 50. Detect recurring bills (M7, optional)
 Goal: Subscriptions and bills are found automatically, with upcoming charges and price increases.
 Depends on: 12, 31, 60
-Description: Detect merchants charged at a regular interval with similar amounts, store them in `recurring_series`, predict the next charge and flag price increases. Add the `get_recurring` MCP tool and test against the seed subscriptions.
+Description: Detect merchants charged at a regular interval with similar amounts, store them in `recurring_series`, predict the next charge and flag price increases. Add the `get_recurring` MCP tool and test against [the seed subscriptions](seed-scenarios.md).
 
 ## 51. Add ntfy push notifications (M7)
-Goal: Phone alerts for budget overruns, large transactions and price increases.
+Goal: Phone alerts for budget overruns, [large transactions](seed-scenarios.md) and price increases.
 Depends on: 19, 24, 60
 Description: Send ntfy notifications from the scheduler for budget overruns and transactions above a configurable threshold, plus price increases if task 50 is done. Make sure each alert is sent only once.
 
